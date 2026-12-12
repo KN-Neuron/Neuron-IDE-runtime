@@ -1,0 +1,174 @@
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <cstdio>
+#include <data_structures/EEGData.hpp>
+#include <data_structures/Marker.hpp>
+#include <datawriter/MATFormatStrategy.hpp>
+#include <stdexcept>
+#include <system_error>
+
+namespace {
+void writeDoubleVector(mat_t* matFile, const char* name, const std::vector<double>& values) {
+    if (values.empty()) {
+        return;
+    }
+
+    std::array<std::size_t, 2> dims = {values.size(), 1};
+    // Mat_VarCreate expects void*, but MAT_F_DONT_COPY_DATA treats the buffer as read-only
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+    void*     dataPtr = const_cast<double*>(values.data());
+    matvar_t* var     = Mat_VarCreate(name, MAT_C_DOUBLE, MAT_T_DOUBLE, 2, dims.data(), dataPtr,
+                                      MAT_F_DONT_COPY_DATA);
+
+    if (var == nullptr) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to create variable '") +
+                                 name + "'");
+    }
+
+    const int writeStatus = Mat_VarWrite(matFile, var, MAT_COMPRESSION_NONE);
+    Mat_VarFree(var);
+    if (writeStatus != 0) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to write variable '") +
+                                 name + "'");
+    }
+}
+
+void writeChannelMatrix(mat_t* matFile, const char* name,
+                        const std::vector<std::vector<double>>& samples) {
+    if (samples.empty() || samples.front().empty()) {
+        return;
+    }
+
+    const std::size_t numSamples  = samples.size();
+    const std::size_t numChannels = samples.front().size();
+
+    std::vector<double> columnMajor(numSamples * numChannels, 0.0);
+    for (std::size_t sampleIdx = 0; sampleIdx < numSamples; ++sampleIdx) {
+        const auto& row = samples[sampleIdx];
+        for (std::size_t chIdx = 0; chIdx < numChannels && chIdx < row.size(); ++chIdx) {
+            columnMajor[(chIdx * numSamples) + sampleIdx] = row[chIdx];
+        }
+    }
+
+    std::array<std::size_t, 2> dims = {numSamples, numChannels};
+    matvar_t*                  var = Mat_VarCreate(name, MAT_C_DOUBLE, MAT_T_DOUBLE, 2, dims.data(),
+                                                   columnMajor.data(), MAT_F_DONT_COPY_DATA);
+    if (var == nullptr) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to create variable '") +
+                                 name + "'");
+    }
+
+    const int writeStatus = Mat_VarWrite(matFile, var, MAT_COMPRESSION_NONE);
+    Mat_VarFree(var);
+    if (writeStatus != 0) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to write variable '") +
+                                 name + "'");
+    }
+}
+
+void writeStringCellArray(mat_t* matFile, const char* name,
+                          const std::vector<std::string>& strings) {
+    if (strings.empty()) {
+        return;
+    }
+
+    std::array<std::size_t, 2> cellDims = {strings.size(), 1};
+    matvar_t* matVar = Mat_VarCreate(name, MAT_C_CELL, MAT_T_CELL, 2, cellDims.data(), nullptr, 0);
+    if (matVar == nullptr) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to create cell array '") +
+                                 name + "'");
+    }
+
+    for (std::size_t idx = 0; idx < strings.size(); ++idx) {
+        const std::string&         text     = strings[idx];
+        std::array<std::size_t, 2> charDims = {1, text.size()};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+        void*     charPtr = const_cast<char*>(text.data());
+        matvar_t* cellVar = Mat_VarCreate(nullptr, MAT_C_CHAR, MAT_T_UINT8, 2, charDims.data(),
+                                          charPtr, MAT_F_DONT_COPY_DATA);
+
+        if (cellVar == nullptr) {
+            Mat_VarFree(matVar);
+            throw std::runtime_error("MATFormatStrategy: failed to create string cell element");
+        }
+        Mat_VarSetCell(matVar, static_cast<int>(idx), cellVar);
+    }
+
+    const int writeStatus = Mat_VarWrite(matFile, matVar, MAT_COMPRESSION_NONE);
+    Mat_VarFree(matVar);
+    if (writeStatus != 0) {
+        throw std::runtime_error(std::string("MATFormatStrategy: failed to write cell array '") +
+                                 name + "'");
+    }
+}
+}  // namespace
+
+MATFormatStrategy::~MATFormatStrategy() {
+    try {
+        MATFormatStrategy::close();
+    } catch (...) {
+        std::fputs("MATFormatStrategy: exception during close in destructor\n", stderr);
+    }
+}
+
+void MATFormatStrategy::open(const std::string& filepath) {
+    close();
+
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+    std::FILE* probe = std::fopen(filepath.c_str(), "wx");
+    if (probe == nullptr) {
+        const int error = errno;
+        throw std::system_error(error, std::generic_category(),
+                                "Cannot create output file " + filepath);
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+    std::fclose(probe);
+
+    matFile = Mat_CreateVer(filepath.c_str(), "Generated by NeuronIDE", MAT_FT_MAT5);
+    if (matFile == nullptr) {
+        throw std::runtime_error("MATFormatStrategy: Mat_CreateVer failed for " + filepath);
+    }
+}
+
+void MATFormatStrategy::close() {
+    if (matFile == nullptr) {
+        return;
+    }
+
+    mat_t* fileToClose = matFile;
+    matFile            = nullptr;
+
+    try {
+        flushToMatFile(fileToClose);
+    } catch (...) {
+        Mat_Close(fileToClose);
+        throw;
+    }
+
+    Mat_Close(fileToClose);
+}
+
+void MATFormatStrategy::writeHeader() {}
+
+void MATFormatStrategy::writeEEGData(const EEGData& data) {
+    eegTimestamps.push_back(data.timestamp);
+    eegChannels.push_back(data.channels);
+}
+
+void MATFormatStrategy::writeMarker(const Marker& marker) {
+    markerTimestamps.push_back(marker.timestamp);
+    markerNames.push_back(marker.eventName);
+}
+
+void MATFormatStrategy::flushToMatFile(mat_t* targetFile) {
+    writeDoubleVector(targetFile, "eeg_timestamps", eegTimestamps);
+    writeChannelMatrix(targetFile, "eeg_channels", eegChannels);
+    writeDoubleVector(targetFile, "marker_timestamps", markerTimestamps);
+    writeStringCellArray(targetFile, "marker_names", markerNames);
+
+    eegTimestamps.clear();
+    eegChannels.clear();
+    markerTimestamps.clear();
+    markerNames.clear();
+}

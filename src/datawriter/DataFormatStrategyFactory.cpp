@@ -2,6 +2,7 @@
 #include <cctype>
 #include <datawriter/CSVFormatStrategy.hpp>
 #include <datawriter/DataFormatStrategyFactory.hpp>
+#include <datawriter/MATFormatStrategy.hpp>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,7 @@ using StrategyCreator = std::function<std::unique_ptr<IDataFormatStrategy>()>;
 const std::unordered_map<std::string, StrategyCreator>& creators() {
     static const std::unordered_map<std::string, StrategyCreator> registry = {
         {"csv", [] { return std::make_unique<CSVFormatStrategy>(); }},
+        {"mat", [] { return std::make_unique<MATFormatStrategy>(); }},
     };
     return registry;
 }

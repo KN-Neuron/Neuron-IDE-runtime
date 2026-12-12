@@ -548,7 +548,7 @@ On Ubuntu 24.04, the release CI runs on (see [`ci/Dockerfile`](ci/Dockerfile)):
 
 ```bash
 sudo apt update
-sudo apt install cmake ninja-build clang-format-20 clang-tidy-20 libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev protobuf-compiler python3-dev gcovr
+sudo apt install cmake ninja-build clang-format-20 clang-tidy-20 libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev protobuf-compiler libmatio-dev python3-dev gcovr
 # GTest, LSL, concurrentqueue, nlohmann/json, Quill and pybind11 are fetched automatically by CMake.
 ```
 

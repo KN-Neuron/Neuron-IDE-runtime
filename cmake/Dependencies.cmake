@@ -80,3 +80,7 @@ find_package(SDL2_ttf 2.20 REQUIRED)
 
 # 8. Protobuf (System installed)
 find_package(Protobuf REQUIRED)
+
+# 9. matio (System installed) - MATLAB .mat file support
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(MATIO REQUIRED IMPORTED_TARGET matio)
