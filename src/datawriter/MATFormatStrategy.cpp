@@ -173,5 +173,3 @@ void MATFormatStrategy::flushMarkerBatch() {
     markerTimestamps.clear();
     markerNames.clear();
 }
-
-
