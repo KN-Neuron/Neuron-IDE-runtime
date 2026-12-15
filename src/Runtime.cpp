@@ -23,6 +23,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 namespace fs = std::filesystem;
@@ -174,8 +175,16 @@ Runtime::Runtime(const RuntimePaths& paths, const RenderTargetFactory& renderTar
     // Everything that can still reject the configuration runs before the window
     // is created, and the window is shown only once the scene is on the GPU, so
     // bad input fails without flashing a window at the participant.
-    auto formatStrategy = DataFormatStrategyFactory::create(config.output.format);
-    outputExtension     = formatStrategy->fileExtension();
+    std::vector<std::string> enabledChannelNames;
+    enabledChannelNames.reserve(config.channels.size());
+    for (const auto& channel : config.channels) {
+        if (channel.enabled) {
+            enabledChannelNames.push_back(channel.label);
+        }
+    }
+    auto formatStrategy =
+        DataFormatStrategyFactory::create(config.output.format, enabledChannelNames);
+    outputExtension = formatStrategy->fileExtension();
 
     lslReader  = std::make_unique<LSLReader>(config);
     dataWriter = std::make_unique<DataWriter>(std::move(formatStrategy));

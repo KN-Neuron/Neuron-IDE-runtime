@@ -2,6 +2,7 @@
 #include <matio.h>
 
 #include <chrono>
+#include <cstdint>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
 #include <datawriter/MATFormatStrategy.hpp>
@@ -16,16 +17,31 @@ namespace fs = std::filesystem;
 
 constexpr float  kCh1       = 1.25F;
 constexpr float  kCh2       = 2.5F;
-constexpr float  kCh3       = 3.75F;
-constexpr float  kCh4       = 4.25F;
 constexpr double kTs1       = 12.5;
-constexpr double kTs2       = 12.75;
-constexpr double kMarkerTs  = 13.25;
 constexpr double kTolerance = 1e-6;
 
 fs::path makeTempFilePath(const std::string& nameStem) {
     const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     return fs::temp_directory_path() / (nameStem + "_" + suffix + ".mat");
+}
+
+std::string readMatCharCell(const matvar_t* cell) {
+    if (cell == nullptr) {
+        return {};
+    }
+    const std::span<const size_t> dims(cell->dims, static_cast<size_t>(cell->rank));
+    const std::size_t             len = dims[0] * dims[1];
+    if (cell->data_type == MAT_T_UTF16 || cell->data_type == MAT_T_UINT16) {
+        const std::span<const std::uint16_t> chars(static_cast<const std::uint16_t*>(cell->data),
+                                                   len);
+        std::string                          result;
+        result.reserve(len);
+        for (const std::uint16_t codeUnit : chars) {
+            result.push_back(static_cast<char>(codeUnit));
+        }
+        return result;
+    }
+    return {static_cast<const char*>(cell->data), len};
 }
 
 struct ScopedMatFile {
@@ -44,6 +60,34 @@ struct ScopedMatFile {
     ScopedMatFile(ScopedMatFile&&)            = delete;
     ScopedMatFile& operator=(ScopedMatFile&&) = delete;
 };
+
+void verifyChannelNames(mat_t* handle) {
+    matvar_t* channelNames = Mat_VarRead(handle, "channel_names");
+    ASSERT_NE(channelNames, nullptr);
+    EXPECT_EQ(readMatCharCell(Mat_VarGetCell(channelNames, 0)), "Fz");
+    EXPECT_EQ(readMatCharCell(Mat_VarGetCell(channelNames, 1)), "Cz");
+    Mat_VarFree(channelNames);
+}
+
+void verifyEegVariables(mat_t* handle, std::size_t expectedCount) {
+    matvar_t* eegTs = Mat_VarRead(handle, "eeg_timestamps");
+    ASSERT_NE(eegTs, nullptr);
+    const std::span<const size_t> tsDims(eegTs->dims, static_cast<size_t>(eegTs->rank));
+    EXPECT_EQ(tsDims[0], expectedCount);
+    const std::span<const double> tsData(static_cast<const double*>(eegTs->data), tsDims[0]);
+    EXPECT_NEAR(tsData[expectedCount - 1], kTs1 + static_cast<double>(expectedCount - 1),
+                kTolerance);
+    Mat_VarFree(eegTs);
+
+    matvar_t* eegCh = Mat_VarRead(handle, "eeg_channels");
+    ASSERT_NE(eegCh, nullptr);
+    const std::span<const size_t> chDims(eegCh->dims, static_cast<size_t>(eegCh->rank));
+    EXPECT_EQ(chDims[0], expectedCount);
+    const std::span<const double> chData(static_cast<const double*>(eegCh->data),
+                                         chDims[0] * chDims[1]);
+    EXPECT_NEAR(chData[(2 * expectedCount) - 1], static_cast<double>(kCh2), kTolerance);
+    Mat_VarFree(eegCh);
+}
 }  // namespace
 
 TEST(MATFormatStrategyTest, OpenRefusesToOverwriteAnExistingFile) {
@@ -60,52 +104,30 @@ TEST(MATFormatStrategyTest, OpenRefusesToOverwriteAnExistingFile) {
 }
 
 TEST(MATFormatStrategyTest, WritesEegChannelsAndMarkersToMatFile) {
-    const auto filePath = makeTempFilePath("mat_records");
+    const auto            filePath      = makeTempFilePath("mat_records");
+    constexpr std::size_t kTotalRecords = 300;
 
     {
-        MATFormatStrategy strategy;
+        MATFormatStrategy strategy({"Fz", "Cz"});
         strategy.open(filePath.string());
         strategy.writeHeader();
-        strategy.writeEEGData(EEGData{kTs1, {kCh1, kCh2}});
-        strategy.writeEEGData(EEGData{kTs2, {kCh3, kCh4}});
-        strategy.writeMarker(Marker{"stimulus_on", kMarkerTs});
+        for (std::size_t idx = 0; idx < kTotalRecords; ++idx) {
+            const auto timestamp = kTs1 + static_cast<double>(idx);
+            strategy.writeEEGData(EEGData{timestamp, {kCh1, kCh2}});
+            strategy.writeMarker(Marker{"stimulus_" + std::to_string(idx), timestamp});
+        }
         strategy.close();
     }
 
     ScopedMatFile matFile(filePath);
     ASSERT_NE(matFile.handle, nullptr);
-
-    matvar_t* eegTs = Mat_VarRead(matFile.handle, "eeg_timestamps");
-    ASSERT_NE(eegTs, nullptr);
-
-    const std::span<const size_t> tsDims(eegTs->dims, static_cast<size_t>(eegTs->rank));
-    ASSERT_GE(tsDims.size(), 1U);
-    EXPECT_EQ(tsDims[0], 2U);
-    const std::span<const double> tsData(static_cast<const double*>(eegTs->data), tsDims[0]);
-    EXPECT_NEAR(tsData[0], kTs1, kTolerance);
-    Mat_VarFree(eegTs);
-
-    matvar_t* eegCh = Mat_VarRead(matFile.handle, "eeg_channels");
-    ASSERT_NE(eegCh, nullptr);
-
-    const std::span<const size_t> chDims(eegCh->dims, static_cast<size_t>(eegCh->rank));
-    ASSERT_GE(chDims.size(), 2U);
-    EXPECT_EQ(chDims[0], 2U);
-    EXPECT_EQ(chDims[1], 2U);
-    const std::span<const double> chData(static_cast<const double*>(eegCh->data),
-                                         chDims[0] * chDims[1]);
-    EXPECT_NEAR(chData[1], static_cast<double>(kCh3), kTolerance);
-    EXPECT_NEAR(chData[2], static_cast<double>(kCh2), kTolerance);
-    Mat_VarFree(eegCh);
+    verifyChannelNames(matFile.handle);
+    verifyEegVariables(matFile.handle, kTotalRecords);
 
     matvar_t* markerNames = Mat_VarRead(matFile.handle, "marker_names");
     ASSERT_NE(markerNames, nullptr);
-    matvar_t* cell = Mat_VarGetCell(markerNames, 0);
-    ASSERT_NE(cell, nullptr);
-
-    const std::span<const size_t> cellDims(cell->dims, static_cast<size_t>(cell->rank));
-    ASSERT_GE(cellDims.size(), 2U);
-    EXPECT_EQ(std::string(static_cast<const char*>(cell->data), cellDims[1]), "stimulus_on");
+    EXPECT_EQ(readMatCharCell(Mat_VarGetCell(markerNames, 0)), "stimulus_0");
+    EXPECT_EQ(readMatCharCell(Mat_VarGetCell(markerNames, kTotalRecords - 1)), "stimulus_299");
     Mat_VarFree(markerNames);
 
     fs::remove(filePath);
