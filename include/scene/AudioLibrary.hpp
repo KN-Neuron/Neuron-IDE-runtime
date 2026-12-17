@@ -10,13 +10,13 @@
 
 // A cache of decoded audio clips for a scene.
 class AudioLibrary {
-public:
+   public:
     // Throws std::runtime_error if the audio file cannot be loaded.
     std::shared_ptr<const AudioClip> load(const std::filesystem::path& path);
 
     void clear() noexcept { cache.clear(); }
 
-private:
+   private:
     std::unordered_map<std::string, std::shared_ptr<const AudioClip>> cache;
 };
 

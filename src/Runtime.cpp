@@ -26,6 +26,10 @@
 #include <utility>
 
 namespace {
+constexpr int kAudioFrequencyHz = 44100;
+constexpr int kAudioChannels    = 2;
+constexpr int kAudioChunkSize   = 2048;
+
 namespace fs = std::filesystem;
 
 constexpr const char* kDefaultTitle = "NeuronIDE";
@@ -82,7 +86,8 @@ Runtime::SdlSession::SdlSession() {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         throw std::runtime_error(sdlError("Runtime: SDL_Init failed"));
     }
-    if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) != 0) {
+    if (Mix_OpenAudio(kAudioFrequencyHz, MIX_DEFAULT_FORMAT, kAudioChannels, kAudioChunkSize) !=
+        0) {
         SDL_Quit();
         throw std::runtime_error(std::string("Runtime: Mix_OpenAudio failed: ") + Mix_GetError());
     }

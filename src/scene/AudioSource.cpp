@@ -27,9 +27,7 @@ int toMixerVolume(float normalizedVolume) noexcept {
 }  // namespace
 
 AudioSource::AudioSource(const std::shared_ptr<SceneObject>& owner,
-                         std::shared_ptr<const AudioClip>    clip,
-                         bool                                loop,
-                         float                               volume)
+                         std::shared_ptr<const AudioClip> clip, bool loop, float volume)
     : Component(owner),
       audioClip(std::move(clip)),
       shouldLoop(loop),
@@ -44,7 +42,7 @@ void AudioSource::update(const Context& context) { (void)context; }
 void AudioSource::render(SDL_Renderer* renderer) { (void)renderer; }
 
 void AudioSource::play() {
-    if (!audioClip || !audioClip->chunk()) {
+    if (!audioClip || audioClip->chunk() == nullptr) {
         return;
     }
 
@@ -73,24 +71,23 @@ void AudioSource::setVolume(float volume) {
 }
 
 bool AudioSource::isPlaying() const noexcept {
-    if (activeChannel == kNoChannel || !audioClip || !audioClip->chunk()) {
+    if (activeChannel == kNoChannel || !audioClip || audioClip->chunk() == nullptr) {
         return false;
     }
     return Mix_Playing(activeChannel) != 0 && Mix_GetChunk(activeChannel) == audioClip->chunk();
 }
 
-std::unique_ptr<Component> AudioSource::createAudioSource(
-    const NeuronIDE::Component&         protoComp,
-    const std::shared_ptr<SceneObject>& owner,
-    const ComponentBuildContext&        context) {
+std::unique_ptr<Component> AudioSource::createAudioSource(const NeuronIDE::Component& protoComp,
+                                                          const std::shared_ptr<SceneObject>& owner,
+                                                          const ComponentBuildContext& context) {
     const auto&        proto = protoComp.audio_source();
     const std::string& path  = proto.audio_path();
 
     return std::make_unique<AudioSource>(
         owner,
-        path.empty() ? nullptr : std::make_shared<AudioClip>(context.resolveAsset(utf8::toPath(path))),
-        proto.loop(),
-        static_cast<float>(proto.volume()));
+        path.empty() ? nullptr
+                     : std::make_shared<AudioClip>(context.resolveAsset(utf8::toPath(path))),
+        proto.loop(), proto.volume());
 }
 
 REGISTER_COMPONENT(NeuronIDE::Component::kAudioSource, AudioSource::createAudioSource);
