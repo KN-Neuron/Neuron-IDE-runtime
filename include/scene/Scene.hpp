@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "scene/AudioLibrary.hpp"
 #include "scene/ImageLibrary.hpp"
 
 class Delegate;
@@ -19,6 +20,7 @@ class Scene : public std::enable_shared_from_this<Scene> {
     std::string                               experimentName;
     std::vector<std::shared_ptr<SceneObject>> objects;
     ImageLibrary                              imageLibrary;
+    AudioLibrary                              audioLibrary;
 
     // The frame being updated, or null between frames.
     const Context*           frame = nullptr;
@@ -32,6 +34,7 @@ class Scene : public std::enable_shared_from_this<Scene> {
     const std::string& getExperimentName() const { return experimentName; }
     const std::vector<std::shared_ptr<SceneObject>>& getObjects() const { return objects; }
     ImageLibrary&                                    images() { return imageLibrary; }
+    AudioLibrary&                                    audio() { return audioLibrary; }
 
     void update(const Context& ctx);
     void render(SDL_Renderer* renderer);

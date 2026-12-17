@@ -31,6 +31,7 @@ check_test() {
     done
     find "$build" -name '*.gcda' -delete
     cmake --build "$build" --parallel
+    export SDL_AUDIODRIVER=dummy
     cmake --build "$build" --target coverage
 }
 

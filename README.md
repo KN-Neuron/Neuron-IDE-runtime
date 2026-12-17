@@ -39,7 +39,7 @@ EEG samples and the stimulus markers must share a **common clock domain** so tha
 | Experiment file format   | Protocol Buffers (proto3) — see `protoFiles/neuronide.proto`           |
 | Device config format     | JSON (`config.json`) parsed with [nlohmann/json](https://github.com/nlohmann/json) |
 | EEG acquisition          | [LSL — Lab Streaming Layer](https://github.com/sccn/liblsl) (`liblsl`) |
-| Rendering / windowing    | SDL2 + SDL2_image + SDL2_ttf (2.20 or newer), with vsync               |
+| Rendering / windowing    | SDL2 + SDL2_image + SDL2_ttf (2.20 or newer) + SDL2_mixer, with vsync               |
 | Inter-thread queues      | [moodycamel ConcurrentQueue](https://github.com/cameron314/concurrentqueue) (lock-free) |
 | Logging                  | [Quill](https://github.com/odygrd/quill) (asynchronous), to stderr — see §3 |
 | Python scripting         | Embedded Python 3 (3.9 or newer; the lab PCs' version is not decided) via [pybind11](https://github.com/pybind/pybind11) (`ScriptComponent`) |
@@ -417,7 +417,7 @@ correct when `SDL_RenderPresent` waits for the refresh.
 | `Scene` / `SceneObject`     | Implemented   | component containers                                          |
 | `Component` (base)          | Implemented   | abstract `update` / `render`                                 |
 | `ComponentRegistry`         | Implemented   | proto-type → factory, macro-based self-registration          |
-| Scene components            | **Partial**   | 5 of the 9 MVP components have a C++ class, see [Components](#components) |
+| Scene components            | **Partial**   | 6 of the 9 MVP components have a C++ class, see [Components](#components) |
 | `Renderer`                  | Implemented   | SDL + vsync, marker timestamping                             |
 | `LSLReader`                 | Implemented   | LSL inlet → `eegQueue`, clock-synced (see §4); driven by `DeviceConfig`, enabled channels only, re-resolves lost streams, reports `AcquisitionState` |
 | `ConfigParser`              | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
@@ -447,7 +447,7 @@ Update the row in the same PR that changes it.
 | Lifetime | Keeps the object visible for N ms, then hides it. | — | — | **Not started** | — |
 | ResponseListener | While its object is active, records which key was pressed and the reaction time. | — | — | **Not started** | — |
 | ScriptComponent | Custom logic in Python, outside the standard components. | `ScriptComponent` (`script = 4`), `script_path` | `ScriptComponent`, registered | **Partial**: one script per object. The file defines exactly one `neuronide.Script` subclass, with optional hooks `on_start()` (once, while the scene is parsed: before the EEG wait and the recording) and `on_update(dt)` (every frame while its object is active). A script finds objects (`self.scene.find`), shows and hides them (`obj.active`), changes their text (`obj.text`) and emits markers stamped with the flip of the current frame (`self.emit_marker`); markers from `on_start` go with the first frame. Its parameters (trial counts, timings) live in the script, not in the proto. A script that does not load, or raises in `on_start`, stops the run before the window opens; an exception in `on_update` stops the experiment. Not yet: key input ([#43][rt-43]), subscribing to events ([#42][rt-42]), ending the experiment, its own exit code ([#37][rt-37]) | [#44][rt-44], [backend#25][be-25] |
-| AudioSource | Plays a sound. Possibly post-MVP. | — | — | **Not started** | — |
+| AudioSource | Plays a sound. Possibly post-MVP. | `AudioSource` (`audio_source = 6`), `audio_path`, `volume`, `loop` | `AudioSourceComponent`, registered | **Implemented**: plays audio loaded using SDL2_mixer (WAV, MP3, OGG, etc.) into `AudioLibrary` during parsing, with `volume` and `loop`. An empty `audio_path` does nothing, while a missing or unreadable file throws an exception. | [#54][rt-54] |
 
 - **Implemented**: registered class, behaviour complete, covered by tests.
 - **In review**: the implementation is in an open PR.
@@ -500,6 +500,7 @@ Update the row in the same PR that changes it.
 [rt-42]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/42
 [rt-43]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/43
 [rt-44]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/44
+[rt-54]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/54
 [be-23]: https://github.com/KN-Neuron/Neuron-IDE-backend/issues/23
 [be-25]: https://github.com/KN-Neuron/Neuron-IDE-backend/issues/25
 
@@ -548,7 +549,7 @@ On Ubuntu 24.04, the release CI runs on (see [`ci/Dockerfile`](ci/Dockerfile)):
 
 ```bash
 sudo apt update
-sudo apt install cmake ninja-build clang-format-20 clang-tidy-20 libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev protobuf-compiler python3-dev gcovr
+sudo apt install cmake ninja-build clang-format-20 clang-tidy-20 libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libsdl2-mixer-dev protobuf-compiler python3-dev gcovr
 # GTest, LSL, concurrentqueue, nlohmann/json, Quill and pybind11 are fetched automatically by CMake.
 ```
 

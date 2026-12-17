@@ -77,6 +77,7 @@ find_package(SDL2 REQUIRED)
 find_package(SDL2_image REQUIRED)
 # 2.20 is the first with TTF_SetFontWrappedAlign.
 find_package(SDL2_ttf 2.20 REQUIRED)
+find_package(SDL2_mixer REQUIRED)
 
 # 8. Protobuf (System installed)
 find_package(Protobuf REQUIRED)

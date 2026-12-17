@@ -41,6 +41,7 @@ TEST(ComponentRegistrationTest, EveryImplementedComponentIsLinkedIn) {
         ->set_blink_frequency_hz(kBlinkFrequencyHz);
     addObjectWithComponent(proto, "MarkerEmitter")->mutable_marker_emitter();
     addObjectWithComponent(proto, "Sprite")->mutable_renderer()->set_img_path("sprite.png");
+    addObjectWithComponent(proto, "AudioSource")->mutable_audio_source();
     addObjectWithComponent(proto, "Text")->mutable_text()->set_font_size(kFontSize);
     std::ofstream(assets.path() / "script.py")
         << "import neuronide\n\nclass Registered(neuronide.Script):\n    pass\n";
