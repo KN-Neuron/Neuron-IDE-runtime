@@ -10,6 +10,12 @@ TEST(DataFormatStrategyFactoryTest, CreatesCsvStrategy) {
     EXPECT_EQ(strategy->fileExtension(), "csv");
 }
 
+TEST(DataFormatStrategyFactoryTest, CreatesMatStrategy) {
+    const auto strategy = DataFormatStrategyFactory::create("mat");
+    ASSERT_NE(strategy, nullptr);
+    EXPECT_EQ(strategy->fileExtension(), "mat");
+}
+
 TEST(DataFormatStrategyFactoryTest, FormatMatchingIsCaseInsensitive) {
     const auto strategy = DataFormatStrategyFactory::create("CSV");
     ASSERT_NE(strategy, nullptr);
