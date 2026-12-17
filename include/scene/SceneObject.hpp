@@ -60,7 +60,8 @@ class SceneObject {
     Delegate* getEvent(std::string_view eventName);
 
     // Fires "activate" or "deactivate" if isActive has changed since the last call. Scene::update
-    // calls it after updating every object, so a change made anywhere in a frame fires in it.
+    // calls it after updating every object, so a change made anywhere in a frame fires in it. On
+    // "deactivate" the components hear of it first, through Component::onOwnerDeactivated().
     void dispatchActivateStatusChange(const Context& ctx);
 
    private:

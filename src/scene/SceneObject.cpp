@@ -76,6 +76,9 @@ void SceneObject::dispatchActivateStatusChange(const Context& ctx) {
     if (isActive) {
         onActivate.invoke(ctx);
     } else {
+        for (const auto& comp : components) {
+            comp->onOwnerDeactivated(ctx);
+        }
         onDeactivate.invoke(ctx);
     }
 }

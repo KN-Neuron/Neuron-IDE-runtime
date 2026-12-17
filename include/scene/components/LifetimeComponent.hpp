@@ -3,12 +3,9 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string_view>
 
 #include "events/Delegate.hpp"
-#include "events/EventListener.hpp"
-#include "events/Subscription.hpp"
 #include "scene/components/Component.hpp"
 
 class ComponentBuildContext;
@@ -24,8 +21,9 @@ class Component;
 // first frame. Lifetime only ever hides the object, never shows it, and it counts whatever other
 // components do: a blinker on the same object does not pause it. After hiding the object the
 // countdown starts over, so an object that is activated again gets the full duration. The same
-// goes when something else (a script, say) hides the object first: the countdown is dropped when
-// the object's "deactivate" fires, so the time already counted is not carried over.
+// goes when something else (a script, say) hides the object first: the owner tells its components
+// when it is deactivated, and the countdown is dropped then, so the time already counted is not
+// carried over.
 //
 // Exposes the event "expire" through getEvent(). It fires in the frame Lifetime hides the object,
 // next to the object's own "deactivate", and never when something else hides the object early, so a
@@ -49,6 +47,9 @@ class LifetimeComponent : public Component {
     void update(const Context& context) override;
     void render(SDL_Renderer* renderer) override;
 
+    // Drops the countdown, so an object that is activated again gets the full duration.
+    void onOwnerDeactivated(const Context& context) override;
+
     // The event "expire", or null for any other name.
     Delegate* getEvent(std::string_view eventName) override;
 
@@ -59,26 +60,9 @@ class LifetimeComponent : public Component {
                                                      const ComponentBuildContext&        context);
 
    private:
-    // Starts the countdown over when the owner is deactivated.
-    class DropCountdown : public EventListener {
-       public:
-        explicit DropCountdown(LifetimeComponent* lifetime) : lifetime(lifetime) {}
-
-        void onEventTriggered(const Context& context) override {
-            (void)context;
-            lifetime->elapsedSeconds = 0.0;
-        }
-
-       private:
-        LifetimeComponent* lifetime;
-    };
-
     std::uint32_t duration;
     double        elapsedSeconds = 0.0;
     Delegate      expireEvent;
-    DropCountdown dropCountdown{this};
-    // Declared after the listener it points to, so it unsubscribes first.
-    std::optional<Subscription> deactivateSubscription;
 };
 
 #endif  // LIFETIMECOMPONENT_HPP

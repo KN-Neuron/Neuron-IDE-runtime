@@ -26,7 +26,6 @@ LifetimeComponent::LifetimeComponent(const std::shared_ptr<SceneObject>& owner,
             "LifetimeComponent on '" + owner->name + "': duration_ms must be between 1 and " +
             std::to_string(kMaxDurationMs) + ", got " + std::to_string(milliseconds));
     }
-    deactivateSubscription.emplace(owner->getEvent("deactivate")->subscribe(&dropCountdown));
     LOG_DEBUG(logger(), "LifetimeComponent on '{}' hides its object after {} ms", owner->name,
               milliseconds);
 }
@@ -48,6 +47,11 @@ void LifetimeComponent::update(const Context& context) {
 }
 
 void LifetimeComponent::render(SDL_Renderer* renderer) { (void)renderer; }
+
+void LifetimeComponent::onOwnerDeactivated(const Context& context) {
+    (void)context;
+    elapsedSeconds = 0.0;
+}
 
 Delegate* LifetimeComponent::getEvent(std::string_view eventName) {
     return eventName == "expire" ? &expireEvent : nullptr;

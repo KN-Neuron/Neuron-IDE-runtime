@@ -316,25 +316,26 @@ TEST(LifetimeComponentEventTest, DoesNotFireExpireWhenSomethingElseHidesTheObjec
 }
 
 // When something else hides the object before the time is up, the countdown is dropped. Activated
-// again, the object gets the full duration, not what was left over. The object's "deactivate" is
-// what drops it, and the scene fires that at the end of the frame in which isActive changed.
+// again, the object gets the full duration, not what was left over. The owner tells its components
+// when it is deactivated, and the scene does that at the end of the frame in which isActive
+// changed, so Lifetime has to be one of the object's components here.
 TEST(LifetimeComponentCountdownTest, IsDroppedWhenSomethingElseHidesTheObject) {
-    auto              owner = std::make_shared<SceneObject>("Cue");
-    LifetimeComponent lifetime(owner, kHalfSecondMs);
-    const Context     frame{kQuarterSecond, nullptr};
-    owner->dispatchActivateStatusChange(frame);
+    auto object = std::make_shared<SceneObject>("Cue");
+    object->addComponent(std::make_unique<LifetimeComponent>(object, kHalfSecondMs));
+    const Context frame{kQuarterSecond, nullptr};
+    object->dispatchActivateStatusChange(frame);
 
-    lifetime.update(frame);
-    owner->isActive = false;
-    owner->dispatchActivateStatusChange(frame);
-    owner->isActive = true;
-    owner->dispatchActivateStatusChange(frame);
+    object->update(frame);
+    object->isActive = false;
+    object->dispatchActivateStatusChange(frame);
+    object->isActive = true;
+    object->dispatchActivateStatusChange(frame);
 
-    lifetime.update(frame);
-    EXPECT_TRUE(owner->isActive);
+    object->update(frame);
+    EXPECT_TRUE(object->isActive);
 
-    lifetime.update(frame);
-    EXPECT_FALSE(owner->isActive);
+    object->update(frame);
+    EXPECT_FALSE(object->isActive);
 }
 
 // The same through a scene, with markers: after the early hide and the re-activation the first
@@ -356,18 +357,4 @@ TEST(LifetimeComponentCountdownTest, StartsOverForAnObjectActivatedAfterAnEarlyH
     scene->update(Context{kQuarterSecond, &markers});
     std::ranges::sort(markers);
     EXPECT_EQ(markers, (std::vector<std::string>{"cue_expired", "cue_hidden"}));
-}
-
-// The subscription to the owner is released with the component, so the owner can go on firing its
-// events afterwards.
-TEST(LifetimeComponentCountdownTest, StopsListeningWhenTheComponentIsGone) {
-    auto          owner = std::make_shared<SceneObject>("Cue");
-    const Context frame{kQuarterSecond, nullptr};
-    owner->dispatchActivateStatusChange(frame);
-    {
-        const LifetimeComponent lifetime(owner, kHalfSecondMs);
-    }
-
-    owner->isActive = false;
-    EXPECT_NO_THROW(owner->dispatchActivateStatusChange(frame));
 }

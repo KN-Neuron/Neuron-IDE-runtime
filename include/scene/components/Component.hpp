@@ -30,6 +30,10 @@ class Component {
 
     virtual void onSceneReady(Scene& scene) { (void)scene; }
 
+    // Called by the owner in the frame it is deactivated, by whatever deactivated it, just before
+    // its "deactivate" event fires. The place for state that must not outlive an activation.
+    virtual void onOwnerDeactivated(const Context& context) { (void)context; }
+
     // Called once the render target this scene is drawn to exists, before the first frame, and
     // again whenever the target has lost its textures (SDL_RENDER_DEVICE_RESET): the place to
     // (re)create GPU resources. SDL frees a renderer's textures along with it, so a component
