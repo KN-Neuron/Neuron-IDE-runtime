@@ -20,6 +20,9 @@ add_library(scene OBJECT
     Font.cpp
     Image.cpp
     ImageLibrary.cpp
+    AudioClip.cpp
+    AudioLibrary.cpp
+    AudioSource.cpp
     components/ComponentRegistry.cpp
     components/BlinkComponent.cpp
     components/MarkerEmitterComponent.cpp
@@ -36,6 +39,7 @@ target_link_libraries(scene PUBLIC
     ${SDL2_LIBRARIES}
     SDL2_image::SDL2_image
     SDL2_ttf::SDL2_ttf
+    SDL2_mixer::SDL2_mixer
 )
 
 target_link_libraries(scene PRIVATE logging default_font pybind11::embed)

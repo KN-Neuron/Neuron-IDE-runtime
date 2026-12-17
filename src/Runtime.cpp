@@ -1,4 +1,5 @@
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_mixer.h>
 
 #include <Runtime.hpp>
 #include <algorithm>
@@ -81,9 +82,16 @@ Runtime::SdlSession::SdlSession() {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         throw std::runtime_error(sdlError("Runtime: SDL_Init failed"));
     }
+    if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) != 0) {
+        SDL_Quit();
+        throw std::runtime_error(std::string("Runtime: Mix_OpenAudio failed: ") + Mix_GetError());
+    }
 }
 
-Runtime::SdlSession::~SdlSession() { SDL_Quit(); }
+Runtime::SdlSession::~SdlSession() {
+    Mix_CloseAudio();
+    SDL_Quit();
+}
 
 Runtime::RenderTargetFactory Runtime::defaultRenderTargetFactory() {
     return [](const std::string&   windowTitle,

@@ -9,7 +9,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates git \
         g++ cmake ninja-build \
-        libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev \
+        libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libsdl2-mixer-dev \
         libprotobuf-dev protobuf-compiler \
         python3-dev \
         clang-format-20 clang-tidy-20 gcovr \

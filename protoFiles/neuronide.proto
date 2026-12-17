@@ -30,6 +30,12 @@ message MarkerEmitterComponent {
   repeated Binding bindings = 1;
 }
 
+message AudioSource {
+  string audio_path = 1;
+  float volume = 2;
+  bool loop = 3;
+}
+
 message Transform {
   double x = 1;
   double y = 2;
@@ -45,6 +51,7 @@ message Component {
     BlinkComponent blinker = 3;
     ScriptComponent script = 4;
     MarkerEmitterComponent marker_emitter = 5;
+    AudioSource audio_source = 6;
   }
 }
 
