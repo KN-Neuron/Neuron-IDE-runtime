@@ -23,8 +23,9 @@ class ExclusiveOutputFile {
 
     // Throws std::system_error if `path` already exists or cannot be created.
     void open(const std::string& path);
-    // Flushes and closes; does nothing when no file is open.
-    void               close();
+    // Flushes and closes; does nothing when no file is open. False if anything
+    // written since open() may not have reached the file.
+    bool               close();
     [[nodiscard]] bool isOpen() const noexcept { return file != nullptr; }
 
     // Formatted output into the file while it is open.

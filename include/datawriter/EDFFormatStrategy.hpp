@@ -23,9 +23,8 @@ struct DeviceConfig;
 //   whole records are written, so up to one record at the very end is dropped.
 // - Markers become EDF+ annotations with onsets in seconds from the first
 //   sample, placed by LSL timestamp (see SampleTimeline). EDFlib writes them
-//   when the file is closed, one per data record, so a recording holds at most
-//   as many markers as data records (10 per second on average at 0.1 s
-//   records); EDFlib keeps at most 40 bytes of each name.
+//   when the file is closed, up to 8 per data record (80 per second on average
+//   at 0.1 s records); EDFlib keeps at most 40 bytes of each name.
 // - The start time is UTC (EDF has no time zone; MNE reads it as UTC, and
 //   FIFF stores UTC too).
 // - The patient and recording identification stay EDFlib's anonymous "X":
@@ -86,10 +85,11 @@ class EDFFormatStrategy : public IDataFormatStrategy {
 
     int                 handle = -1;  // EDFlib file handle while open
     std::vector<int>    record;       // signal-major: all of signal 0, then 1, ...
-    std::size_t         samplesInRecord = 0;
-    std::size_t         recordsWritten  = 0;
-    std::size_t         clippedSamples  = 0;
-    bool                reportedFailure = false;
+    std::size_t         samplesInRecord    = 0;
+    std::size_t         recordsWritten     = 0;
+    std::size_t         clippedSamples     = 0;
+    bool                reportedFailure    = false;
+    bool                reportedNotANumber = false;
     SampleTimeline      timeline{sampleRateHz};
     std::vector<Marker> markers;
 };
