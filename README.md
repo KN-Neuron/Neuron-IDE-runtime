@@ -78,7 +78,7 @@ flowchart LR
 
     EQ --> DataWriter
     MQ --> DataWriter
-    DataWriter --> Out[Output file<br/>CSV]
+    DataWriter --> Out[Output file<br/>CSV / FIFF]
 ```
 
 - **Parser** reads the protobuf experiment file and produces a `Scene`
@@ -93,7 +93,7 @@ flowchart LR
   device config enables** (see [§5 Configuration boundary](#5-configuration-boundary-protobuf-vs-json)),
   in config declaration order.
 - **DataWriter** drains both queues and writes them to disk via a pluggable
-  formatting strategy (currently CSV).
+  formatting strategy (CSV or FIFF, see [Output formats](#output-formats)).
 
 The two queues (`eegQueue`, `markerQueue`) are the only shared state between
 threads and are **lock-free** (`moodycamel::ConcurrentQueue`). Producers
@@ -292,7 +292,7 @@ way — `channels` is a top-level key, so it is a top-level `DeviceConfig` field
     "fullscreen": true,                 // native-resolution fullscreen (default true)
     "width": 1280, "height": 720        // window size, used only when not fullscreen
   },
-  "output": { "format": "csv" }         // -> DataFormatStrategyFactory, defaults to csv
+  "output": { "format": "csv" }         // -> DataFormatStrategyFactory: "csv" (default) or "fif"
 }
 ```
 
@@ -305,6 +305,47 @@ format is *known* is decided by `DataFormatStrategyFactory` when the writer is
 built, not by config validation.
 Channels with `"enabled": false` stay in the config (they document the cap) but
 are **not** acquired: `LSLReader` drops them from every sample.
+
+### Output formats
+
+| `output.format` | File               | Strategy             | Contents |
+| --------------- | ------------------ | -------------------- | -------- |
+| `csv` (default) | `<stem>.csv`       | `CSVFormatStrategy`  | one row per EEG sample and per marker, with its LSL timestamp |
+| `fif` / `fiff`  | `<stem>.raw.fif`   | `FIFFFormatStrategy` | raw FIFF for `mne.io.read_raw_fif`: the enabled channels as EEG, in volts; markers as MNE annotations |
+
+FIFF notes:
+
+- Channel units must be voltages (`volts`, `millivolts`, `microvolts`, `nanovolts`,
+  or `V` / `mV` / `uV` / `µV` / `nV`, any case). FIFF stores volts, so any other
+  unit is rejected before the window opens.
+- FIFF has no per-sample timestamps. The rate is `expected_sample_rate_hz`, and
+  each marker's onset is its LSL timestamp placed between the recorded samples'
+  timestamps, so device clock drift does not shift it.
+- Channel labels hold 15 Latin-1 characters; longer labels are cut (with a warning).
+  Marker names keep every character (MNE decodes non-Latin-1 characters from
+  `&#NNNNNN;` references).
+- EEG goes to disk in buffers of about one second; markers only when the recording
+  is closed. A run that crashes leaves a file MNE still reads (with a warning) up
+  to the last buffer, but without markers. Markers without a name are stored as
+  `unknown`.
+
+**Why our own FIFF writer instead of MNE-CPP.** Writing raw FIFF takes a few
+dozen fixed-layout tags; we checked our files against MNE-Python's reader. MNE-CPP's
+`fiff` library would be far heavier than that:
+
+- **It needs Qt.** `fiff` links MNE-CPP's `utils` and `math` libraries, which need
+  Qt ≥ 6.10 (Core, Gui, Network, Concurrent, SerialPort) plus Eigen 5. The
+  runtime would ship a GUI framework to write a file. Ubuntu 24.04, which the CI
+  image uses, has only Qt 6.4, so CI would have to download and install Qt
+  separately (hundreds of MB).
+- **Qt's license would become ours to comply with.** MNE-CPP is BSD, but Qt is
+  available only under a commercial license or (L)GPLv3. Under LGPLv3 the runtime
+  would have to let users swap in their own Qt build, which in practice rules
+  out linking it statically, and ship its license texts. Some Qt modules are
+  GPL-only, so one more `find_package` could bring in GPL terms. We would also
+  have to keep checking all this every time MNE-CPP changes its Qt requirements.
+- **It would not cover markers anyway.** MNE-CPP 2.4 cannot write annotation
+  blocks into FIFF, so that part would be hand-written regardless.
 
 ### Validation contract
 
@@ -422,7 +463,7 @@ correct when `SDL_RenderPresent` waits for the refresh.
 | `LSLReader`                 | Implemented   | LSL inlet → `eegQueue`, clock-synced (see §4); driven by `DeviceConfig`, enabled channels only, re-resolves lost streams, reports `AcquisitionState` |
 | `ConfigParser`              | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
 | Config `validate()`         | Implemented   | semantic rules on the config types themselves, independent of JSON (see §5) |
-| `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`                          |
+| `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`, `FIFFFormatStrategy` (see §5 "Output formats") |
 | `DataFormatStrategyFactory` | Implemented   | `output.format` → format strategy; unknown formats rejected  |
 | Logging                     | Implemented   | Quill, one logger per subsystem, stderr (see §3) |
 | `PythonInterpreter`         | Implemented   | embedded Python for `ScriptComponent`, owned by `Runtime` and declared before the scene; seeds `random` and logs the seed; `print()` and `sys.stderr` go to the log (see §3) |
@@ -523,7 +564,7 @@ Neuron-IDE-runtime/       # the C++ runtime (git repo)
   │   ├── scene/            # Scene, SceneObject, components/
   │   ├── renderer/         # Renderer
   │   ├── lslreader/        # LSLReader
-  │   ├── datawriter/       # DataWriter, IDataFormatStrategy, CSVFormatStrategy
+  │   ├── datawriter/       # DataWriter, IDataFormatStrategy, CSV/FIFF format strategies
   │   ├── logging/          # subsystem loggers + logging Session (Quill)
   │   ├── scripting/        # PythonInterpreter (embedded Python for ScriptComponent)
   │   └── Runtime.hpp

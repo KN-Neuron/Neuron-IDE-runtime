@@ -185,7 +185,7 @@ Runtime::Runtime(const RuntimePaths& paths, const RenderTargetFactory& renderTar
     // Everything that can still reject the configuration runs before the window
     // is created, and the window is shown only once the scene is on the GPU, so
     // bad input fails without flashing a window at the participant.
-    auto formatStrategy = DataFormatStrategyFactory::create(config.output.format);
+    auto formatStrategy = DataFormatStrategyFactory::create(config.output.format, config);
     outputExtension     = formatStrategy->fileExtension();
 
     lslReader  = std::make_unique<LSLReader>(config);
