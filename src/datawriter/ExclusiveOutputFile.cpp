@@ -14,9 +14,10 @@ void ExclusiveOutputFile::open(const std::string& path) {
 
     // "x" (C11) creates the file, or fails if it already exists, in one atomic
     // step. C++20 streams cannot express this (std::ios::noreplace is C++23),
-    // hence the C handle, which then stays open for every write.
+    // hence the C handle, which then stays open for every write. Binary ("b"),
+    // so formats such as FIFF are written byte for byte on every platform.
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    file = std::fopen(path.c_str(), "wx");
+    file = std::fopen(path.c_str(), "wbx");
     if (file == nullptr) {
         const int error = errno;
         throw std::system_error(error, std::generic_category(),

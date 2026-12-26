@@ -2,6 +2,7 @@
 #include <cctype>
 #include <datawriter/CSVFormatStrategy.hpp>
 #include <datawriter/DataFormatStrategyFactory.hpp>
+#include <datawriter/FIFFFormatStrategy.hpp>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -14,21 +15,28 @@ std::string toLower(std::string value) {
     return value;
 }
 
-using StrategyCreator = std::function<std::unique_ptr<IDataFormatStrategy>()>;
+using StrategyCreator = std::function<std::unique_ptr<IDataFormatStrategy>(const DeviceConfig&)>;
+
+std::unique_ptr<IDataFormatStrategy> createFiff(const DeviceConfig& device) {
+    return std::make_unique<FIFFFormatStrategy>(device);
+}
 
 const std::unordered_map<std::string, StrategyCreator>& creators() {
     static const std::unordered_map<std::string, StrategyCreator> registry = {
-        {"csv", [] { return std::make_unique<CSVFormatStrategy>(); }},
+        {"csv", [](const DeviceConfig&) { return std::make_unique<CSVFormatStrategy>(); }},
+        {"fif", createFiff},
+        {"fiff", createFiff},
     };
     return registry;
 }
 }  // namespace
 
-std::unique_ptr<IDataFormatStrategy> DataFormatStrategyFactory::create(const std::string& format) {
+std::unique_ptr<IDataFormatStrategy> DataFormatStrategyFactory::create(const std::string&  format,
+                                                                       const DeviceConfig& device) {
     const auto entry = creators().find(toLower(format));
     if (entry == creators().end()) {
         throw std::invalid_argument("DataFormatStrategyFactory: unknown output format '" + format +
                                     "'");
     }
-    return entry->second();
+    return entry->second(device);
 }
