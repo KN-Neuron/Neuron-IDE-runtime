@@ -323,3 +323,70 @@ TEST(EDFFormatStrategyConfigTest, RejectsADeviceWithoutEnabledChannels) {
     }
     EXPECT_THROW(EDFFormatStrategy(device, Variant::EdfPlus), std::invalid_argument);
 }
+
+TEST_F(EDFFormatStrategyTest, StoresLabelsAsAtMostSixteenAsciiCharacters) {
+    DeviceConfig device = makeDevice();
+    device.channels.front().label =
+        "\xC2\xB5"
+        "ABCDEFGHIJKLMNOP";  // starts with "µ"
+    {
+        EDFFormatStrategy strategy(device, Variant::EdfPlus);
+        strategy.open(file().string());
+        strategy.writeHeader();
+        for (int index = 0; index < kSamplesInRecord; ++index) {
+            strategy.writeEEGData({kStart + (index / kRateHz), {0.0, 0.0}});
+        }
+        strategy.close();
+    }
+
+    EXPECT_EQ(readEdf(file()).labels.front(), "EEG ?ABCDEFGHIJK");
+}
+
+TEST_F(EDFFormatStrategyTest, SkipsSamplesWithTheWrongChannelCount) {
+    {
+        EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
+        strategy.writeEEGData({kStart, {0.0, 0.0}});  // before open(): ignored
+        strategy.open(file().string());
+        strategy.writeHeader();
+        strategy.writeEEGData({kStart, {1.0}});
+        strategy.writeEEGData({kStart, {1.0}});
+        for (int index = 0; index < kSamplesInRecord; ++index) {
+            strategy.writeEEGData({kStart + (index / kRateHz), {0.0, 0.0}});
+        }
+        strategy.close();
+    }
+
+    EXPECT_EQ(readEdf(file()).records, 1);
+}
+
+TEST_F(EDFFormatStrategyTest, KeepsMarkersPlacedAfterTheLastRecord) {
+    const auto contents = record(Variant::EdfPlus, kSamplesInRecord, {{"late", kStart + 1.0}});
+
+    ASSERT_EQ(contents.annotations.size(), 1U);
+    EXPECT_EQ(contents.annotations.front().first, kTicksPerSecond);
+}
+
+TEST_F(EDFFormatStrategyTest, FinishesAFileWithMarkersButNoWholeRecord) {
+    EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
+    strategy.open(file().string());
+    strategy.writeHeader();
+    strategy.writeMarker({"start", kStart});
+
+    EXPECT_NO_THROW(strategy.close());
+}
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): the gtest macros
+TEST(EDFFormatStrategyConfigTest, LeavesNoFileWhenEdflibCannotCreateIt) {
+    constexpr int                                   kEdflibMaxFiles = 64;
+    const utils::TempDir                            tempDir;
+    std::vector<std::unique_ptr<EDFFormatStrategy>> open;
+    for (int index = 0; index < kEdflibMaxFiles; ++index) {
+        open.push_back(std::make_unique<EDFFormatStrategy>(makeDevice(), Variant::EdfPlus));
+        open.back()->open((tempDir.path() / (std::to_string(index) + ".edf")).string());
+    }
+
+    const fs::path    path = tempDir.path() / "one_too_many.edf";
+    EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
+    EXPECT_THROW(strategy.open(path.string()), std::runtime_error);
+    EXPECT_FALSE(fs::exists(path));
+}
