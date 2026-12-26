@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <config/ChannelConfig.hpp>
 #include <datawriter/VoltageUnits.hpp>
 #include <stdexcept>
@@ -30,9 +29,12 @@ double voltsPerUnit(const ChannelConfig& channel) {
         {"nanovolts", kNano},
     }};
 
+    // ASCII only: std::tolower follows the locale, which the embedded Python
+    // sets to the user's, and on macOS it then rewrites the bytes of "µ".
     std::string unit = channel.unit;
-    std::transform(unit.begin(), unit.end(), unit.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
+    std::transform(unit.begin(), unit.end(), unit.begin(), [](char character) {
+        return character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a')
+                                                    : character;
     });
     for (const auto& [name, factor] : kUnits) {
         if (unit == name) {
