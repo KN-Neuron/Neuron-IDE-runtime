@@ -42,7 +42,9 @@ constexpr double kMaxRecordSeconds    = 60.0;
 constexpr double kRecordUnitsPerSec   = 1e5;
 constexpr double kRecordUnitTolerance = 1e-6;
 
-constexpr std::size_t      kEdfLabelLength        = 16;
+constexpr std::size_t kEdfLabelLength = 16;
+// EDFlib stores one marker per data record per annotation signal (at most 64).
+constexpr int              kAnnotationSignals     = 8;
 constexpr std::size_t      kMaxAnnotationBytes    = 40;  // EDFLIB_WRITE_MAX_ANNOTATION_LEN
 constexpr long long        kNoDuration            = -1;
 constexpr double           kMicrosecondsPerSec    = 1e6;
@@ -123,9 +125,9 @@ void reportUnwrittenMarkers(std::size_t beforeRecording, std::size_t overCapacit
     }
     if (overCapacity > 0) {
         LOG_WARNING(logger(),
-                    "{} marker(s) are not written: EDF+ holds one per data record and the "
+                    "{} marker(s) are not written: the file holds {} per data record and the "
                     "recording is too short for more",
-                    overCapacity);
+                    overCapacity, kAnnotationSignals);
     }
 }
 
@@ -235,6 +237,8 @@ void EDFFormatStrategy::writeHeader() {
                                        kSubsecondResolutionUs * kSubsecondUnitsPerUs)),
           "start time");
 
+    check(edf_set_number_of_annotation_signals(handle, kAnnotationSignals), "annotation signals");
+
     record.assign(channels.size() * static_cast<std::size_t>(samplesPerRecord), 0);
 }
 
@@ -272,6 +276,15 @@ void EDFFormatStrategy::writeMarker(const Marker& marker) { markers.push_back(ma
 // EDFlib's own physical-to-digital conversion truncates, which is off by up to a
 // whole step; rounding here halves that, and shows when a sample is clipped.
 int EDFFormatStrategy::toDigital(double microvolts, const Channel& channel) {
+    // EDF has no "missing" value, and NaN would otherwise clip to full scale.
+    if (std::isnan(microvolts)) {
+        if (!reportedNotANumber) {
+            reportedNotANumber = true;
+            LOG_WARNING(logger(), "Channel '{}' reads NaN; such samples are stored as 0 uV",
+                        channel.label);
+        }
+        microvolts = 0.0;
+    }
     const double steps = (microvolts - physicalMin) / (physicalMax - physicalMin) *
                          static_cast<double>(digitalMax - digitalMin);
     const double digital = std::round(static_cast<double>(digitalMin) + steps);
@@ -310,17 +323,21 @@ void EDFFormatStrategy::writeAnnotations() {
         return;
     }
 
-    std::size_t beforeRecording = 0;
-    std::size_t written         = 0;
+    std::size_t  beforeRecording = 0;
+    std::size_t  afterRecording  = 0;
+    const double recordingEnd =
+        static_cast<double>(recordsWritten) * recordDuration / kRecordUnitsPerSec;
+    std::size_t written = 0;
     for (const Marker& marker : markers) {
         const double onset = timeline.onsetOf(marker.timestamp);
         if (onset < 0.0) {
             ++beforeRecording;
             continue;
         }
-        if (written == recordsWritten) {
+        if (written == recordsWritten * kAnnotationSignals) {
             break;
         }
+        afterRecording += onset >= recordingEnd ? 1 : 0;
         const std::string_view name =
             marker.eventName.empty() ? kUnknownMarkerName : std::string_view(marker.eventName);
         const std::string description(utf8Prefix(name, kMaxAnnotationBytes));
@@ -328,6 +345,9 @@ void EDFFormatStrategy::writeAnnotations() {
                                         kNoDuration, description.c_str()) == 0) {
             ++written;
         }
+    }
+    if (afterRecording > 0) {
+        LOG_WARNING(logger(), "{} marker(s) lie after the end of the recorded EEG", afterRecording);
     }
     reportUnwrittenMarkers(beforeRecording, markers.size() - beforeRecording - written);
 }
@@ -355,10 +375,11 @@ void EDFFormatStrategy::close() {
 
 void EDFFormatStrategy::reset() {
     record.clear();
-    samplesInRecord = 0;
-    recordsWritten  = 0;
-    clippedSamples  = 0;
-    reportedFailure = false;
+    samplesInRecord    = 0;
+    recordsWritten     = 0;
+    clippedSamples     = 0;
+    reportedFailure    = false;
+    reportedNotANumber = false;
     timeline.clear();
     markers.clear();
 }

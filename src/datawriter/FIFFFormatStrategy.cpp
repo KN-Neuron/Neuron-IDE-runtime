@@ -113,6 +113,7 @@ constexpr std::int32_t kChInfoStructBytes    = (13 * 4) + (7 * 4) + kChannelName
 }  // namespace fiff
 
 constexpr char32_t         kLatin1Max          = 0xFF;
+constexpr char32_t         kAsciiMax           = 0x7F;
 constexpr char32_t         kReplacementChar    = 0xFFFD;
 constexpr std::size_t      kReferenceDigits    = 6;    // "&#NNNNNN;", see toFiffString
 constexpr double           kNyquistFraction    = 0.5;  // lowpass of unfiltered data, per MNE
@@ -260,13 +261,14 @@ std::string toFiffString(std::string_view utf8) {
     return encoded;
 }
 
-// A channel name fits fiffChInfoRec's 15 characters plus NUL. Characters
-// outside Latin-1 become '?' (a character reference would not fit).
+// A channel name fits fiffChInfoRec's 15 characters plus NUL. Unlike strings,
+// MNE-Python decodes it as UTF-8, so anything beyond ASCII becomes '?' (a
+// character reference would not fit).
 std::string toFiffChannelName(std::string_view utf8) {
     std::string name;
     for (std::size_t position = 0; position < utf8.size() && name.size() < kMaxChannelNameSize;) {
         const char32_t codePoint = nextCodePoint(utf8, position);
-        name.push_back(codePoint <= kLatin1Max ? static_cast<char>(codePoint) : '?');
+        name.push_back(codePoint <= kAsciiMax ? static_cast<char>(codePoint) : '?');
     }
     return name;
 }
@@ -355,7 +357,7 @@ FIFFFormatStrategy::FIFFFormatStrategy(const DeviceConfig& config)
         const std::string stored = toFiffChannelName(channel.label);
         if (stored != channel.label) {
             LOG_WARNING(logger(),
-                        "FIFF channel labels hold 15 Latin-1 characters; channel '{}' is stored "
+                        "FIFF channel labels hold 15 ASCII characters; channel '{}' is stored "
                         "as '{}'",
                         channel.label, stored);
         }
@@ -446,6 +448,17 @@ void FIFFFormatStrategy::flushSamples() {
     }
     TagWriter(outputFile.stream()).writeFloats(fiff::kTagDataBuffer, pendingSamples);
     pendingSamples.clear();
+    // Flushed per buffer, so that a full or unplugged disk shows up during the run.
+    outputFile.stream().flush();
+    reportWriteFailure();
+}
+
+void FIFFFormatStrategy::reportWriteFailure() {
+    if (outputFile.stream().good() || reportedWriteFailure) {
+        return;
+    }
+    reportedWriteFailure = true;
+    LOG_ERROR(logger(), "Writing the FIFF file failed; the recording is incomplete");
 }
 
 void FIFFFormatStrategy::writeAnnotations() {
@@ -507,13 +520,16 @@ void FIFFFormatStrategy::close() {
         writer.endFile();
     }
 
-    outputFile.close();
+    if (!outputFile.close()) {
+        reportWriteFailure();
+    }
     reset();
 }
 
 void FIFFFormatStrategy::reset() {
-    headerWritten     = false;
-    reportedBadSample = false;
+    headerWritten        = false;
+    reportedBadSample    = false;
+    reportedWriteFailure = false;
     pendingSamples.clear();
     timeline.clear();
     markers.clear();

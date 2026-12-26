@@ -61,6 +61,8 @@ class FIFFFormatStrategy : public IDataFormatStrategy {
     };
 
     void flushSamples();
+    // Logs, once, that the stream could not take what was written to it.
+    void reportWriteFailure();
     void writeAnnotations();
     void reset();
 
@@ -70,8 +72,9 @@ class FIFFFormatStrategy : public IDataFormatStrategy {
     double               sampleRateHz;
     std::size_t          samplesPerBuffer;
 
-    bool                headerWritten     = false;
-    bool                reportedBadSample = false;
+    bool                headerWritten        = false;
+    bool                reportedBadSample    = false;
+    bool                reportedWriteFailure = false;
     std::vector<float>  pendingSamples;  // sample-major, volts
     SampleTimeline      timeline{sampleRateHz};
     std::vector<Marker> markers;

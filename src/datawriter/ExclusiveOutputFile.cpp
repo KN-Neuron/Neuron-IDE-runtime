@@ -28,16 +28,18 @@ void ExclusiveOutputFile::open(const std::string& path) {
     output.clear();
 }
 
-void ExclusiveOutputFile::close() {
+bool ExclusiveOutputFile::close() {
     if (file == nullptr) {
-        return;
+        return true;
     }
 
     output.flush();
+    bool complete = output.good();
     buffer.attach(nullptr);
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    std::fclose(file);
-    file = nullptr;
+    complete = std::fclose(file) == 0 && complete;
+    file     = nullptr;
+    return complete;
 }
 
 ExclusiveOutputFile::HandleBuffer::int_type ExclusiveOutputFile::HandleBuffer::overflow(
