@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <span>
@@ -241,12 +242,31 @@ TEST_F(EDFFormatStrategyTest, SkipsMarkersBeforeTheFirstSample) {
     EXPECT_EQ(contents.annotations.front().second, "start");
 }
 
-TEST_F(EDFFormatStrategyTest, KeepsAtMostOneMarkerPerRecord) {
-    const auto contents =
-        record(Variant::EdfPlus, kSamplesInRecord, {{"a", kStart}, {"b", kStart}, {"c", kStart}});
+TEST_F(EDFFormatStrategyTest, KeepsAtMostEightMarkersPerRecord) {
+    std::vector<Marker> markers;
+    for (char name = 'a'; name <= 'j'; ++name) {
+        markers.push_back({std::string(1, name), kStart});
+    }
+    const auto contents = record(Variant::EdfPlus, kSamplesInRecord, markers);
 
-    ASSERT_EQ(contents.annotations.size(), 1U);
+    ASSERT_EQ(contents.annotations.size(), 8U);
     EXPECT_EQ(contents.annotations.front().second, "a");
+    EXPECT_EQ(contents.annotations.back().second, "h");
+}
+
+TEST_F(EDFFormatStrategyTest, StoresNotANumberAsZero) {
+    {
+        EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
+        strategy.open(file().string());
+        strategy.writeHeader();
+        constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+        for (int index = 0; index < kSamplesInRecord; ++index) {
+            strategy.writeEEGData({kStart + (index / kRateHz), {kNaN, 0.0}});
+        }
+        strategy.close();
+    }
+
+    EXPECT_NEAR(readEdf(file()).samples.front().front(), 0.0, kEdfStep);
 }
 
 TEST_F(EDFFormatStrategyTest, RefusesToOverwriteAnExistingFile) {

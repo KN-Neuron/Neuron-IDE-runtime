@@ -333,7 +333,8 @@ Common to FIFF, EDF+ and BDF+:
 
 FIFF notes:
 
-- Channel labels hold 15 Latin-1 characters; longer labels are cut (with a warning).
+- Channel labels hold 15 ASCII characters; other characters become `?` and longer labels are
+  cut (with a warning).
   Marker names keep every character (MNE decodes non-Latin-1 characters from
   `&#NNNNNN;` references).
 - EEG goes to disk in buffers of about one second. A run that crashes leaves a
@@ -344,14 +345,15 @@ EDF+ / BDF+ notes (written through [EDFlib](https://gitlab.com/Teuniz/EDFlib), B
 - Signals are labelled `EEG <label>` (16 ASCII characters at most; longer or
   non-ASCII labels are changed, with a warning), in µV. EDF covers ±3276.8 µV in
   0.1 µV steps, BDF ±262144 µV in 1/32 µV steps. Samples are rounded to the
-  nearest step, and samples outside the range are clipped, with a warning.
+  nearest step, and samples outside the range are clipped, with a warning. NaN samples are stored
+  as 0, with a warning.
 - Data records are the shortest of at least 0.1 s that hold a whole number of
   samples (25 samples at 250 Hz, 32 at 256 Hz). A rate no record of up to 60 s
   fits is rejected. Only whole records are written, so the last fraction of a
   record is dropped (logged).
-- EDF+ stores one marker per data record per annotation signal, so a recording
-  holds at most as many markers as records: 10 per second on average at 0.1 s
-  records. Extra markers, and markers before the first sample (EDF+ onsets
+- EDF+ stores one marker per data record per annotation signal. The files have
+  8 annotation signals, so a recording holds at most 8 markers per record: 80
+  per second on average at 0.1 s records. Extra markers, and markers before the first sample (EDF+ onsets
   cannot be negative), are dropped with a warning. Marker names are cut to 40
   bytes, at a character boundary.
 - The start time is written in UTC. EDF's start time has no time zone and the
