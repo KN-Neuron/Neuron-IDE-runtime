@@ -5,6 +5,7 @@
 #include <data_structures/Marker.hpp>
 #include <datawriter/ExclusiveOutputFile.hpp>
 #include <datawriter/IDataFormatStrategy.hpp>
+#include <datawriter/SampleTimeline.hpp>
 #include <string>
 #include <vector>
 
@@ -61,11 +62,7 @@ class FIFFFormatStrategy : public IDataFormatStrategy {
 
     void flushSamples();
     void writeAnnotations();
-    // Seconds from the first sample to `timestamp`, interpolated between the
-    // recorded samples' timestamps (extrapolated at the nominal rate outside
-    // them). Requires at least one recorded sample.
-    double onsetOf(double timestamp) const;
-    void   reset();
+    void reset();
 
     ExclusiveOutputFile  outputFile;
     std::string          deviceName;
@@ -76,7 +73,7 @@ class FIFFFormatStrategy : public IDataFormatStrategy {
     bool                headerWritten     = false;
     bool                reportedBadSample = false;
     std::vector<float>  pendingSamples;  // sample-major, volts
-    std::vector<double> sampleTimestamps;
+    SampleTimeline      timeline{sampleRateHz};
     std::vector<Marker> markers;
 };
 

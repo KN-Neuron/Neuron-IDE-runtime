@@ -2,6 +2,7 @@
 #include <cctype>
 #include <datawriter/CSVFormatStrategy.hpp>
 #include <datawriter/DataFormatStrategyFactory.hpp>
+#include <datawriter/EDFFormatStrategy.hpp>
 #include <datawriter/FIFFFormatStrategy.hpp>
 #include <functional>
 #include <stdexcept>
@@ -26,6 +27,16 @@ const std::unordered_map<std::string, StrategyCreator>& creators() {
         {"csv", [](const DeviceConfig&) { return std::make_unique<CSVFormatStrategy>(); }},
         {"fif", createFiff},
         {"fiff", createFiff},
+        {"edf",
+         [](const DeviceConfig& device) {
+             return std::make_unique<EDFFormatStrategy>(device,
+                                                        EDFFormatStrategy::Variant::EdfPlus);
+         }},
+        {"bdf",
+         [](const DeviceConfig& device) {
+             return std::make_unique<EDFFormatStrategy>(device,
+                                                        EDFFormatStrategy::Variant::BdfPlus);
+         }},
     };
     return registry;
 }
