@@ -42,11 +42,12 @@ EEG samples and the stimulus markers must share a **common clock domain** so tha
 | Rendering / windowing    | SDL2 + SDL2_image + SDL2_ttf (2.20 or newer), with vsync               |
 | Inter-thread queues      | [moodycamel ConcurrentQueue](https://github.com/cameron314/concurrentqueue) (lock-free) |
 | Logging                  | [Quill](https://github.com/odygrd/quill) (asynchronous), to stderr — see §3 |
+| Recording formats        | CSV, FIFF (own writer), EDF+ / BDF+ via [EDFlib](https://gitlab.com/Teuniz/EDFlib) — see §5 "Output formats" |
 | Python scripting         | Embedded Python 3 (3.9 or newer; the lab PCs' version is not decided) via [pybind11](https://github.com/pybind/pybind11) (`ScriptComponent`) |
 | Testing                  | GoogleTest + CTest                                                     |
 | Tooling                  | clang-format, clang-tidy, gcovr (coverage)                             |
 
-`liblsl`, `concurrentqueue`, `nlohmann/json`, `quill`, `pybind11`, and `googletest` are
+`liblsl`, `concurrentqueue`, `nlohmann/json`, `quill`, `pybind11`, `EDFlib` and `googletest` are
 fetched automatically by CMake (`FetchContent`). SDL2, Protobuf and Python (with its
 development files) are expected to be installed on the system.
 
@@ -78,7 +79,7 @@ flowchart LR
 
     EQ --> DataWriter
     MQ --> DataWriter
-    DataWriter --> Out[Output file<br/>CSV / FIFF]
+    DataWriter --> Out[Output file<br/>CSV / FIFF / EDF+ / BDF+]
 ```
 
 - **Parser** reads the protobuf experiment file and produces a `Scene`
@@ -93,7 +94,7 @@ flowchart LR
   device config enables** (see [§5 Configuration boundary](#5-configuration-boundary-protobuf-vs-json)),
   in config declaration order.
 - **DataWriter** drains both queues and writes them to disk via a pluggable
-  formatting strategy (CSV or FIFF, see [Output formats](#output-formats)).
+  formatting strategy (CSV, FIFF, EDF+ or BDF+, see [Output formats](#output-formats)).
 
 The two queues (`eegQueue`, `markerQueue`) are the only shared state between
 threads and are **lock-free** (`moodycamel::ConcurrentQueue`). Producers
@@ -292,7 +293,7 @@ way — `channels` is a top-level key, so it is a top-level `DeviceConfig` field
     "fullscreen": true,                 // native-resolution fullscreen (default true)
     "width": 1280, "height": 720        // window size, used only when not fullscreen
   },
-  "output": { "format": "csv" }         // -> DataFormatStrategyFactory: "csv" (default) or "fif"
+  "output": { "format": "csv" }         // -> DataFormatStrategyFactory: "csv" (default), "fif", "edf", "bdf"
 }
 ```
 
@@ -312,22 +313,54 @@ are **not** acquired: `LSLReader` drops them from every sample.
 | --------------- | ------------------ | -------------------- | -------- |
 | `csv` (default) | `<stem>.csv`       | `CSVFormatStrategy`  | one row per EEG sample and per marker, with its LSL timestamp |
 | `fif` / `fiff`  | `<stem>.raw.fif`   | `FIFFFormatStrategy` | raw FIFF for `mne.io.read_raw_fif`: the enabled channels as EEG, in volts; markers as MNE annotations |
+| `edf`           | `<stem>.edf`       | `EDFFormatStrategy`  | EDF+ (continuous): 16-bit samples in µV; markers as EDF+ annotations |
+| `bdf`           | `<stem>.bdf`       | `EDFFormatStrategy`  | BDF+ (continuous): the same with 24-bit samples |
+
+Plain EDF and BDF are not offered: they have no annotations, so the markers
+would be lost.
+
+Common to FIFF, EDF+ and BDF+:
+
+- Only *enabled* channels are stored, in config order.
+- Channel units must be voltages (`volts`, `millivolts`, `microvolts`, `nanovolts`,
+  or `V` / `mV` / `uV` / `µV` / `nV`, any case). These formats store a physical
+  scale, so any other unit is rejected before the window opens.
+- None of them has per-sample timestamps. The rate is `expected_sample_rate_hz`,
+  and each marker's onset is its LSL timestamp placed between the recorded
+  samples' timestamps (`SampleTimeline`), so device clock drift does not shift it.
+- Markers without a name are stored as `unknown`. Markers are written only when
+  the recording is closed, so a run that crashes loses them.
 
 FIFF notes:
 
-- Channel units must be voltages (`volts`, `millivolts`, `microvolts`, `nanovolts`,
-  or `V` / `mV` / `uV` / `µV` / `nV`, any case). FIFF stores volts, so any other
-  unit is rejected before the window opens.
-- FIFF has no per-sample timestamps. The rate is `expected_sample_rate_hz`, and
-  each marker's onset is its LSL timestamp placed between the recorded samples'
-  timestamps, so device clock drift does not shift it.
 - Channel labels hold 15 Latin-1 characters; longer labels are cut (with a warning).
   Marker names keep every character (MNE decodes non-Latin-1 characters from
   `&#NNNNNN;` references).
-- EEG goes to disk in buffers of about one second; markers only when the recording
-  is closed. A run that crashes leaves a file MNE still reads (with a warning) up
-  to the last buffer, but without markers. Markers without a name are stored as
-  `unknown`.
+- EEG goes to disk in buffers of about one second. A run that crashes leaves a
+  file MNE still reads (with a warning) up to the last buffer.
+
+EDF+ / BDF+ notes (written through [EDFlib](https://gitlab.com/Teuniz/EDFlib), BSD-3-Clause):
+
+- Signals are labelled `EEG <label>` (16 ASCII characters at most; longer or
+  non-ASCII labels are changed, with a warning), in µV. EDF covers ±3276.8 µV in
+  0.1 µV steps, BDF ±262144 µV in 1/32 µV steps. Samples are rounded to the
+  nearest step, and samples outside the range are clipped, with a warning.
+- Data records are the shortest of at least 0.1 s that hold a whole number of
+  samples (25 samples at 250 Hz, 32 at 256 Hz). A rate no record of up to 60 s
+  fits is rejected. Only whole records are written, so the last fraction of a
+  record is dropped (logged).
+- EDF+ stores one marker per data record per annotation signal, so a recording
+  holds at most as many markers as records: 10 per second on average at 0.1 s
+  records. Extra markers, and markers before the first sample (EDF+ onsets
+  cannot be negative), are dropped with a warning. Marker names are cut to 40
+  bytes, at a character boundary.
+- The start time is written in UTC. EDF's start time has no time zone and the
+  spec calls it local time, but MNE reads it as UTC, and FIFF stores UTC.
+- The patient and recording fields stay anonymous (`X`): subjects' personal data
+  never goes into recordings.
+- EDFlib opens files by path and overwrites them, so the strategy first creates
+  the file exclusively (failing if it exists) and then lets EDFlib open it.
+- A crashed run leaves a file without its record count and markers.
 
 **Why our own FIFF writer instead of MNE-CPP.** Writing raw FIFF takes a few
 dozen fixed-layout tags; we checked our files against MNE-Python's reader. MNE-CPP's
@@ -463,7 +496,7 @@ correct when `SDL_RenderPresent` waits for the refresh.
 | `LSLReader`                 | Implemented   | LSL inlet → `eegQueue`, clock-synced (see §4); driven by `DeviceConfig`, enabled channels only, re-resolves lost streams, reports `AcquisitionState` |
 | `ConfigParser`              | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
 | Config `validate()`         | Implemented   | semantic rules on the config types themselves, independent of JSON (see §5) |
-| `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`, `FIFFFormatStrategy` (see §5 "Output formats") |
+| `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`, `FIFFFormatStrategy`, `EDFFormatStrategy` (see §5 "Output formats") |
 | `DataFormatStrategyFactory` | Implemented   | `output.format` → format strategy; unknown formats rejected  |
 | Logging                     | Implemented   | Quill, one logger per subsystem, stderr (see §3) |
 | `PythonInterpreter`         | Implemented   | embedded Python for `ScriptComponent`, owned by `Runtime` and declared before the scene; seeds `random` and logs the seed; `print()` and `sys.stderr` go to the log (see §3) |
@@ -564,7 +597,7 @@ Neuron-IDE-runtime/       # the C++ runtime (git repo)
   │   ├── scene/            # Scene, SceneObject, components/
   │   ├── renderer/         # Renderer
   │   ├── lslreader/        # LSLReader
-  │   ├── datawriter/       # DataWriter, IDataFormatStrategy, CSV/FIFF format strategies
+  │   ├── datawriter/       # DataWriter, IDataFormatStrategy, CSV/FIFF/EDF format strategies
   │   ├── logging/          # subsystem loggers + logging Session (Quill)
   │   ├── scripting/        # PythonInterpreter (embedded Python for ScriptComponent)
   │   └── Runtime.hpp
