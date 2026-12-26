@@ -116,6 +116,7 @@ void check(int result, const char* what) {
     }
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void reportUnwrittenMarkers(std::size_t beforeRecording, std::size_t overCapacity) {
     if (beforeRecording > 0) {
         LOG_WARNING(logger(),
@@ -137,8 +138,6 @@ EDFFormatStrategy::EDFFormatStrategy(const DeviceConfig& config, Variant variant
     : variant(variant),
       deviceName(config.deviceName),
       sampleRateHz(config.lsl.expectedSampleRateHz),
-      samplesPerRecord(0),
-      recordDuration(0),
       physicalMin(variant == Variant::EdfPlus ? kEdfPhysicalMin : kBdfPhysicalMin),
       physicalMax(variant == Variant::EdfPlus ? kEdfPhysicalMax : kBdfPhysicalMax),
       digitalMin(variant == Variant::EdfPlus ? kEdfDigitalMin : kBdfDigitalMin),

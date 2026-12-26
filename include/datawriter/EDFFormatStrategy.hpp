@@ -2,6 +2,7 @@
 #define EDFFORMATSTRATEGY_HPP
 
 #include <cstddef>
+#include <cstdint>
 #include <data_structures/Marker.hpp>
 #include <datawriter/IDataFormatStrategy.hpp>
 #include <datawriter/SampleTimeline.hpp>
@@ -36,7 +37,7 @@ struct DeviceConfig;
 // file it just created.
 class EDFFormatStrategy : public IDataFormatStrategy {
    public:
-    enum class Variant { EdfPlus, BdfPlus };
+    enum class Variant : std::uint8_t { EdfPlus, BdfPlus };
 
     // Throws std::invalid_argument if the config enables no channels, gives a
     // channel a unit that is not a voltage, or has a sample rate no data record
@@ -76,10 +77,10 @@ class EDFFormatStrategy : public IDataFormatStrategy {
     std::string          deviceName;
     std::vector<Channel> channels;
     double               sampleRateHz;
-    int                  samplesPerRecord;
-    int                  recordDuration;  // in EDFlib's units of 10 µs
-    double               physicalMin;     // µV
-    double               physicalMax;     // µV
+    int                  samplesPerRecord = 0;
+    int                  recordDuration   = 0;  // in EDFlib's units of 10 µs
+    double               physicalMin;           // µV
+    double               physicalMax;           // µV
     int                  digitalMin;
     int                  digitalMax;
 
