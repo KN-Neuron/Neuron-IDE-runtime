@@ -79,4 +79,11 @@ find_package(SDL2_image REQUIRED)
 find_package(SDL2_ttf 2.20 REQUIRED)
 
 # 8. Protobuf (System installed)
-find_package(Protobuf REQUIRED)
+# Homebrew's protobuf needs abseil, which only protobuf's own CMake package links;
+# CMake's FindProtobuf leaves it out and Debug builds fail to link.
+if(APPLE)
+    set(protobuf_MODULE_COMPATIBLE ON)
+    find_package(Protobuf CONFIG REQUIRED)
+else()
+    find_package(Protobuf REQUIRED)
+endif()

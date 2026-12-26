@@ -18,6 +18,11 @@ endif()
 # --- Clang-Format Target ---
 # The same version as CI, because the formatting clang-format asks for changes between releases.
 find_program(CLANG_FORMAT_20_EXE NAMES "clang-format-20")
+if(NOT CLANG_FORMAT_20_EXE AND APPLE)
+    # Homebrew's llvm@20 is keg-only and installs no versioned names.
+    find_program(CLANG_FORMAT_20_EXE NAMES "clang-format" NO_DEFAULT_PATH
+        PATHS /opt/homebrew/opt/llvm@20/bin /usr/local/opt/llvm@20/bin)
+endif()
 if(CLANG_FORMAT_20_EXE)
     file(GLOB_RECURSE ALL_CXX_SOURCE_FILES
         "src/*.cpp" "src/*.hpp"

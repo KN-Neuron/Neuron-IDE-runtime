@@ -2,9 +2,11 @@
 
 #include <Runtime.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <config/ConfigParser.hpp>
+#include <ctime>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
 #include <datawriter/DataFormatStrategyFactory.hpp>
@@ -12,7 +14,6 @@
 #include <datawriter/IDataFormatStrategy.hpp>
 #include <exception>
 #include <filesystem>
-#include <format>
 #include <logging/Logging.hpp>
 #include <lslreader/LSLReader.hpp>
 #include <memory>
@@ -58,9 +59,19 @@ std::string sanitizeForFileName(std::string name) {
 // Local wall-clock time, as a researcher reads it when looking for a session,
 // e.g. "20261009T143012".
 std::string localTimestamp() {
-    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-    return std::format("{:%Y%m%dT%H%M%S}",
-                       std::chrono::zoned_time{std::chrono::current_zone(), now});
+    // Not std::chrono::zoned_time: Apple's libc++ has no time zone database.
+    const std::time_t now = std::time(nullptr);
+    std::tm           local{};
+#ifdef _WIN32
+    const bool converted = localtime_s(&local, &now) == 0;
+#else
+    const bool converted = localtime_r(&now, &local) != nullptr;
+#endif
+    std::array<char, sizeof "YYYYMMDDTHHMMSS"> text{};
+    if (!converted || std::strftime(text.data(), text.size(), "%Y%m%dT%H%M%S", &local) == 0) {
+        throw std::runtime_error("Runtime: cannot read the local time");
+    }
+    return text.data();
 }
 
 std::string describe(const std::exception_ptr& error) {
