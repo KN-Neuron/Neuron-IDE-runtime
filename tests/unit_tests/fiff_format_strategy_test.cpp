@@ -394,3 +394,47 @@ TEST(FIFFFormatStrategyConfigTest, RejectsADeviceWithoutEnabledChannels) {
     }
     EXPECT_THROW(FIFFFormatStrategy{device}, std::invalid_argument);
 }
+
+TEST_F(FIFFFormatStrategyTest, ReplacesBytesThatAreNotUtf8InMarkerNames) {
+    // A byte that starts no sequence, and a lead byte without its continuation.
+    const auto tags = record(4, {{"\xFF", kStart}, {"\xC5x", kStart}});
+
+    const auto comments = tagsOfKind(tags, kTagComment);
+    ASSERT_EQ(comments.size(), 2U);
+    EXPECT_EQ(comments.back()->text(), "&#065533;:&#065533;x");
+}
+
+TEST_F(FIFFFormatStrategyTest, SkipsSamplesWithTheWrongChannelCount) {
+    {
+        FIFFFormatStrategy strategy(makeDevice());
+        strategy.open(file().string());
+        strategy.writeHeader();
+        strategy.writeEEGData({kStart, {1.0}});
+        strategy.writeEEGData({kStart, {1.0}});
+        strategy.close();
+    }
+
+    EXPECT_TRUE(tagsOfKind(readTags(file()), kTagDataBuffer).empty());
+}
+
+TEST_F(FIFFFormatStrategyTest, OmitsMarkersOfARecordingWithoutSamples) {
+    const auto tags = record(0, {{"start", kStart}});
+
+    EXPECT_TRUE(tagsOfKind(tags, kTagAnnotationOnsets).empty());
+}
+
+TEST_F(FIFFFormatStrategyTest, CutsChannelLabelsToFifteenCharacters) {
+    DeviceConfig device           = makeDevice();
+    device.channels.front().label = "ABCDEFGHIJKLMNOPQR";
+    {
+        FIFFFormatStrategy strategy(device);
+        strategy.open(file().string());
+        strategy.writeHeader();
+        strategy.close();
+    }
+
+    std::ifstream     input(file(), std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(input), {});
+    EXPECT_NE(bytes.find("ABCDEFGHIJKLMNO"), std::string::npos);
+    EXPECT_EQ(bytes.find("ABCDEFGHIJKLMNOP"), std::string::npos);
+}
