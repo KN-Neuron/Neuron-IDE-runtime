@@ -12,9 +12,9 @@ struct DeviceConfig;
 // runtime needs to change.
 class DataFormatStrategyFactory {
    public:
-    // Returns the strategy for the given format (case-insensitive): "csv", or
-    // "fif" / "fiff". Formats that describe their channels in the file (FIFF)
-    // take them from `device`.
+    // Returns the strategy for the given format (case-insensitive): "csv",
+    // "fif" / "fiff", "edf" (EDF+) or "bdf" (BDF+). Formats that describe their
+    // channels in the file (all but CSV) take them from `device`.
     // Throws std::invalid_argument if the format is unknown or `device` cannot
     // be stored in it.
     static std::unique_ptr<IDataFormatStrategy> create(const std::string&  format,

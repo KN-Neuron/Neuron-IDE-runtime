@@ -37,6 +37,13 @@ TEST(DataFormatStrategyFactoryTest, CreatesFiffStrategyUnderBothNames) {
     }
 }
 
+TEST(DataFormatStrategyFactoryTest, CreatesEdfPlusAndBdfPlusStrategies) {
+    EXPECT_EQ(DataFormatStrategyFactory::create("edf", deviceWithOneChannel())->fileExtension(),
+              "edf");
+    EXPECT_EQ(DataFormatStrategyFactory::create("BDF", deviceWithOneChannel())->fileExtension(),
+              "bdf");
+}
+
 TEST(DataFormatStrategyFactoryTest, FiffRejectsADeviceItCannotStore) {
     DeviceConfig device          = deviceWithOneChannel();
     device.channels.front().unit = "counts";

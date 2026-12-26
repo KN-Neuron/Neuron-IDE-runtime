@@ -51,6 +51,7 @@
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
 #include <datawriter/FIFFFormatStrategy.hpp>
+#include <datawriter/VoltageUnits.hpp>
 #include <limits>
 #include <logging/Logging.hpp>
 #include <ostream>
@@ -289,47 +290,6 @@ std::string joinDescriptions(const std::vector<std::string>& descriptions) {
     return joined;
 }
 
-std::string toLower(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char character) { return std::tolower(character); });
-    return value;
-}
-
-// Factor that turns a sample in the channel's unit into volts.
-double voltsPerUnit(const ChannelConfig& channel) {
-    constexpr double kMilli = 1e-3;
-    constexpr double kMicro = 1e-6;
-    constexpr double kNano  = 1e-9;
-
-    static constexpr std::array<std::pair<std::string_view, double>, 14> kUnits{{
-        {"v", 1.0},
-        {"volt", 1.0},
-        {"volts", 1.0},
-        {"mv", kMilli},
-        {"millivolt", kMilli},
-        {"millivolts", kMilli},
-        {"uv", kMicro},
-        {"\xC2\xB5v", kMicro},  // µV, micro sign
-        {"\xCE\xBCv", kMicro},  // μV, Greek small mu
-        {"microvolt", kMicro},
-        {"microvolts", kMicro},
-        {"nv", kNano},
-        {"nanovolt", kNano},
-        {"nanovolts", kNano},
-    }};
-
-    const std::string unit = toLower(channel.unit);
-    for (const auto& [name, factor] : kUnits) {
-        if (unit == name) {
-            return factor;
-        }
-    }
-    throw std::invalid_argument("FIFFFormatStrategy: channel '" + channel.label + "' has unit '" +
-                                channel.unit +
-                                "', but FIFF stores EEG in volts; use volts, millivolts, "
-                                "microvolts or nanovolts");
-}
-
 FiffId makeId(std::chrono::system_clock::time_point time) {
     static std::mt19937 generator{std::random_device{}()};
 
@@ -471,7 +431,7 @@ void FIFFFormatStrategy::writeEEGData(const EEGData& data) {
         pendingSamples.push_back(
             static_cast<float>(data.channels[index] * channels[index].toVolts));
     }
-    sampleTimestamps.push_back(data.timestamp);
+    timeline.add(data.timestamp);
 
     if (pendingSamples.size() >= samplesPerBuffer * channels.size()) {
         flushSamples();
@@ -488,31 +448,11 @@ void FIFFFormatStrategy::flushSamples() {
     pendingSamples.clear();
 }
 
-double FIFFFormatStrategy::onsetOf(double timestamp) const {
-    const std::vector<double>& times = sampleTimestamps;
-    const double               last  = static_cast<double>(times.size() - 1) / sampleRateHz;
-
-    if (timestamp <= times.front()) {
-        return timestamp - times.front();
-    }
-    if (timestamp >= times.back()) {
-        return last + (timestamp - times.back());
-    }
-
-    // times[after - 1] < timestamp <= times[after]
-    const auto after = static_cast<std::size_t>(
-        std::upper_bound(times.begin(), times.end(), timestamp) - times.begin());
-    const double start  = times[after - 1];
-    const double span   = times[after] - start;
-    const double offset = span > 0.0 ? (timestamp - start) / span : 0.0;
-    return (static_cast<double>(after - 1) + offset) / sampleRateHz;
-}
-
 void FIFFFormatStrategy::writeAnnotations() {
     if (markers.empty()) {
         return;
     }
-    if (sampleTimestamps.empty()) {
+    if (timeline.empty()) {
         LOG_WARNING(logger(), "FIFF file has no EEG samples; its {} marker(s) are not written",
                     markers.size());
         return;
@@ -522,7 +462,7 @@ void FIFFFormatStrategy::writeAnnotations() {
     std::vector<std::string> descriptions;
     std::size_t              outsideRecording = 0;
     std::size_t              unnamed          = 0;
-    const double recordingEnd = static_cast<double>(sampleTimestamps.size()) / sampleRateHz;
+    const double             recordingEnd     = timeline.duration();
 
     for (const Marker& marker : markers) {
         // A lone empty description would be read back as no description at
@@ -533,7 +473,7 @@ void FIFFFormatStrategy::writeAnnotations() {
             name = kUnknownMarkerName;
             ++unnamed;
         }
-        const double onset = onsetOf(marker.timestamp);
+        const double onset = timeline.onsetOf(marker.timestamp);
         outsideRecording += (onset < 0.0 || onset >= recordingEnd) ? 1 : 0;
         onsets.push_back(static_cast<float>(onset));
         descriptions.push_back(toFiffString(name));
@@ -575,6 +515,6 @@ void FIFFFormatStrategy::reset() {
     headerWritten     = false;
     reportedBadSample = false;
     pendingSamples.clear();
-    sampleTimestamps.clear();
+    timeline.clear();
     markers.clear();
 }
