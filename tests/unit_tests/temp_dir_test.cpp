@@ -14,7 +14,8 @@ TEST_P(TempDirTest, IsADirectChildOfTheSystemTempFolder) {
     {
         const utils::TempDir dir;
         root = dir.path();
-        EXPECT_EQ(root.parent_path(), std::filesystem::temp_directory_path());
+        EXPECT_TRUE(std::filesystem::equivalent(root.parent_path(),
+                                                std::filesystem::temp_directory_path()));
     }
     EXPECT_FALSE(std::filesystem::exists(root));
 }

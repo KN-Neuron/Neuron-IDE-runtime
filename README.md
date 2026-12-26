@@ -553,6 +553,17 @@ sudo apt install cmake ninja-build clang-format-20 clang-tidy-20 libsdl2-dev lib
 # GTest, LSL, concurrentqueue, nlohmann/json, Quill and pybind11 are fetched automatically by CMake.
 ```
 
+### Dependencies (macOS)
+
+With the Command Line Tools (`xcode-select --install`) and [Homebrew](https://brew.sh/):
+
+```bash
+brew install cmake ninja sdl2-compat sdl2_image sdl2_ttf protobuf python gcovr llvm@20
+```
+
+`llvm@20` is only needed for `cmake --build build --target format`, which finds it where
+Homebrew puts it. The other dependencies are fetched by CMake, as on Linux.
+
 ### Running CI locally
 
 CI runs the checks in [`ci/checks.sh`](ci/checks.sh) inside the image built from
