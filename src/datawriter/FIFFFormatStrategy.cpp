@@ -50,6 +50,7 @@
 #include <cstdint>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/FIFFFormatStrategy.hpp>
 #include <datawriter/VoltageUnits.hpp>
 #include <limits>
@@ -383,7 +384,16 @@ void FIFFFormatStrategy::open(const std::string& filepath) {
     outputFile.open(filepath);
 }
 
-void FIFFFormatStrategy::writeHeader() {
+void FIFFFormatStrategy::writeHeader(const ChannelInfo& info) {
+    if (info.channels.size() != channels.size() || info.sampleRateHz != sampleRateHz) {
+        throw std::invalid_argument(
+            "FIFFFormatStrategy: channel info does not match the device config");
+    }
+    for (std::size_t index = 0; index < channels.size(); ++index) {
+        const ChannelConfig& channel = info.channels[index];
+        channels[index]              = {channel.label, voltsPerUnit(channel)};
+    }
+
     const FiffId fileId = makeId(std::chrono::system_clock::now());
 
     TagWriter writer(outputFile.stream());

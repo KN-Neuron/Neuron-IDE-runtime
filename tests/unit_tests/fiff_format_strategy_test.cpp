@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/FIFFFormatStrategy.hpp>
 #include <filesystem>
 #include <fstream>
@@ -172,6 +173,18 @@ DeviceConfig makeDevice() {
     return device;
 }
 
+// The info Runtime derives from `device`.
+ChannelInfo channelInfo(const DeviceConfig& device) {
+    ChannelInfo info;
+    info.sampleRateHz = device.lsl.expectedSampleRateHz;
+    for (const ChannelConfig& channel : device.channels) {
+        if (channel.enabled) {
+            info.channels.push_back(channel);
+        }
+    }
+    return info;
+}
+
 class FIFFFormatStrategyTest : public ::testing::Test {
    protected:
     // Records `sampleCount` samples at exactly kRateHz from kStart, then the
@@ -186,7 +199,7 @@ class FIFFFormatStrategyTest : public ::testing::Test {
         {
             FIFFFormatStrategy strategy(makeDevice());
             strategy.open(file().string());
-            strategy.writeHeader();
+            strategy.writeHeader(channelInfo(makeDevice()));
             for (std::size_t index = 0; index < timestamps.size(); ++index) {
                 const auto value = static_cast<double>(index);
                 strategy.writeEEGData({timestamps[index], {value, kSecondValue * value}});
@@ -408,7 +421,7 @@ TEST_F(FIFFFormatStrategyTest, SkipsSamplesWithTheWrongChannelCount) {
     {
         FIFFFormatStrategy strategy(makeDevice());
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(makeDevice()));
         strategy.writeEEGData({kStart, {1.0}});
         strategy.writeEEGData({kStart, {1.0}});
         strategy.close();
@@ -429,7 +442,7 @@ TEST_F(FIFFFormatStrategyTest, CutsChannelLabelsToFifteenCharacters) {
     {
         FIFFFormatStrategy strategy(device);
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(device));
         strategy.close();
     }
 
@@ -437,4 +450,13 @@ TEST_F(FIFFFormatStrategyTest, CutsChannelLabelsToFifteenCharacters) {
     const std::string bytes(std::istreambuf_iterator<char>(input), {});
     EXPECT_NE(bytes.find("ABCDEFGHIJKLMNO"), std::string::npos);
     EXPECT_EQ(bytes.find("ABCDEFGHIJKLMNOP"), std::string::npos);
+}
+
+TEST_F(FIFFFormatStrategyTest, RejectsChannelInfoThatDoesNotMatchTheConfig) {
+    FIFFFormatStrategy strategy(makeDevice());
+    strategy.open(file().string());
+
+    ChannelInfo info = channelInfo(makeDevice());
+    info.channels.pop_back();
+    EXPECT_THROW(strategy.writeHeader(info), std::invalid_argument);
 }

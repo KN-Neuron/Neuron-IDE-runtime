@@ -431,7 +431,8 @@ TEST_F(RuntimeFixture, RecordsEegUntilStopIsRequestedFromAnotherThread) {
     ASSERT_TRUE(fs::exists(output));
     const auto lines = readAllLines(output);
     ASSERT_FALSE(lines.empty());
-    EXPECT_EQ(lines.front(), "type,timestamp,payload");
+    ASSERT_FALSE(lines.empty());
+    EXPECT_EQ(lines.front().rfind("type,timestamp,sample_rate_hz,marker,", 0), 0U);
     EXPECT_GT(countEegRows(output), 0) << "samples from the stream must reach the recording";
 }
 

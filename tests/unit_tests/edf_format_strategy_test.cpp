@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/EDFFormatStrategy.hpp>
 #include <filesystem>
 #include <fstream>
@@ -110,6 +111,18 @@ DeviceConfig makeDevice(double rateHz = kRateHz) {
     return device;
 }
 
+// The info Runtime derives from `device`.
+ChannelInfo channelInfo(const DeviceConfig& device) {
+    ChannelInfo info;
+    info.sampleRateHz = device.lsl.expectedSampleRateHz;
+    for (const ChannelConfig& channel : device.channels) {
+        if (channel.enabled) {
+            info.channels.push_back(channel);
+        }
+    }
+    return info;
+}
+
 class EDFFormatStrategyTest : public ::testing::Test {
    protected:
     // Records `sampleCount` samples at exactly kRateHz from kStart: Fz reads
@@ -119,7 +132,7 @@ class EDFFormatStrategyTest : public ::testing::Test {
         {
             EDFFormatStrategy strategy(makeDevice(), variant);
             strategy.open(file().string());
-            strategy.writeHeader();
+            strategy.writeHeader(channelInfo(makeDevice()));
             for (std::size_t index = 0; index < sampleCount; ++index) {
                 const auto value = static_cast<double>(index);
                 strategy.writeEEGData({kStart + (value / kRateHz), {value, kOzMillivolts * value}});
@@ -199,7 +212,7 @@ TEST_F(EDFFormatStrategyTest, ClipsSamplesOutsideTheRange) {
     {
         EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(makeDevice()));
         constexpr double kTooHigh = 5000.0;  // µV
         for (int index = 0; index < kSamplesInRecord; ++index) {
             strategy.writeEEGData({kStart, {kTooHigh, 0.0}});
@@ -258,7 +271,7 @@ TEST_F(EDFFormatStrategyTest, StoresNotANumberAsZero) {
     {
         EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(makeDevice()));
         constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
         for (int index = 0; index < kSamplesInRecord; ++index) {
             strategy.writeEEGData({kStart + (index / kRateHz), {kNaN, 0.0}});
@@ -292,7 +305,7 @@ TEST(EDFFormatStrategyConfigTest, PicksTheShortestWholeRecordOfAtLeastATenthOfAS
         constexpr int     kSamplesAt256 = 32;  // 0.125 s
         EDFFormatStrategy strategy(makeDevice(kRate256), Variant::EdfPlus);
         strategy.open(path.string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(makeDevice(kRate256)));
         // EDFlib's reader refuses a file without a data record.
         for (int index = 0; index < kSamplesAt256; ++index) {
             strategy.writeEEGData({kStart, {0.0, 0.0}});
@@ -332,7 +345,7 @@ TEST_F(EDFFormatStrategyTest, StoresLabelsAsAtMostSixteenAsciiCharacters) {
     {
         EDFFormatStrategy strategy(device, Variant::EdfPlus);
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(device));
         for (int index = 0; index < kSamplesInRecord; ++index) {
             strategy.writeEEGData({kStart + (index / kRateHz), {0.0, 0.0}});
         }
@@ -347,7 +360,7 @@ TEST_F(EDFFormatStrategyTest, SkipsSamplesWithTheWrongChannelCount) {
         EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
         strategy.writeEEGData({kStart, {0.0, 0.0}});  // before open(): ignored
         strategy.open(file().string());
-        strategy.writeHeader();
+        strategy.writeHeader(channelInfo(makeDevice()));
         strategy.writeEEGData({kStart, {1.0}});
         strategy.writeEEGData({kStart, {1.0}});
         for (int index = 0; index < kSamplesInRecord; ++index) {
@@ -369,7 +382,7 @@ TEST_F(EDFFormatStrategyTest, KeepsMarkersPlacedAfterTheLastRecord) {
 TEST_F(EDFFormatStrategyTest, FinishesAFileWithMarkersButNoWholeRecord) {
     EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
     strategy.open(file().string());
-    strategy.writeHeader();
+    strategy.writeHeader(channelInfo(makeDevice()));
     strategy.writeMarker({"start", kStart});
 
     EXPECT_NO_THROW(strategy.close());
@@ -389,4 +402,13 @@ TEST(EDFFormatStrategyConfigTest, LeavesNoFileWhenEdflibCannotCreateIt) {
     EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
     EXPECT_THROW(strategy.open(path.string()), std::runtime_error);
     EXPECT_FALSE(fs::exists(path));
+}
+
+TEST_F(EDFFormatStrategyTest, RejectsChannelInfoThatDoesNotMatchTheConfig) {
+    EDFFormatStrategy strategy(makeDevice(), Variant::EdfPlus);
+    strategy.open(file().string());
+
+    ChannelInfo info = channelInfo(makeDevice());
+    info.channels.pop_back();
+    EXPECT_THROW(strategy.writeHeader(info), std::invalid_argument);
 }

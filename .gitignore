@@ -64,3 +64,6 @@ Thumbs.db
 
 # config files
 *.json
+
+# Other tools
+.jj/

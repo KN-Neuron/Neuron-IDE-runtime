@@ -3,6 +3,7 @@
 
 #include <string>
 
+struct ChannelInfo;
 struct EEGData;
 struct Marker;
 
@@ -24,9 +25,9 @@ class IDataFormatStrategy {
     virtual void open(const std::string& filepath) = 0;
     virtual void close()                           = 0;
 
-    virtual void writeHeader()                     = 0;
-    virtual void writeEEGData(const EEGData& data) = 0;
-    virtual void writeMarker(const Marker& marker) = 0;
+    virtual void writeHeader(const ChannelInfo& info) = 0;
+    virtual void writeEEGData(const EEGData& data)    = 0;
+    virtual void writeMarker(const Marker& marker)    = 0;
 };
 
 #endif  // IDATAFORMATSTRATEGY_HPP

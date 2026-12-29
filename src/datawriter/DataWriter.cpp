@@ -1,6 +1,7 @@
 #include <chrono>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/DataWriter.hpp>
 #include <stdexcept>
 #include <thread>
@@ -28,7 +29,7 @@ DataWriter::DataWriter(std::unique_ptr<IDataFormatStrategy> strategy)
 
 DataWriter::~DataWriter() { stop(); }
 
-void DataWriter::start(const std::string&                                    filePath,
+void DataWriter::start(const std::string& filePath, const ChannelInfo& info,
                        std::shared_ptr<moodycamel::ConcurrentQueue<EEGData>> eegQueue,
                        std::shared_ptr<moodycamel::ConcurrentQueue<Marker>>  markerQueue) {
     stop();
@@ -41,7 +42,7 @@ void DataWriter::start(const std::string&                                    fil
     this->markerQueue = std::move(markerQueue);
 
     formatStrategy->open(filePath);
-    formatStrategy->writeHeader();
+    formatStrategy->writeHeader(info);
     writerThread = std::jthread([this](const std::stop_token& stopToken) { writeLoop(stopToken); });
 }
 

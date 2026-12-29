@@ -5,6 +5,7 @@
 
 #include <datawriter/IDataFormatStrategy.hpp>
 
+struct ChannelInfo;
 struct EEGData;
 struct Marker;
 
@@ -22,7 +23,7 @@ class DataWriter {
     DataWriter(DataWriter&&)                 = delete;
     DataWriter& operator=(DataWriter&&)      = delete;
 
-    void start(const std::string&                                    filePath,
+    void start(const std::string& filePath, const ChannelInfo& info,
                std::shared_ptr<moodycamel::ConcurrentQueue<EEGData>> eegQueue,
                std::shared_ptr<moodycamel::ConcurrentQueue<Marker>>  markerQueue);
     void stop();

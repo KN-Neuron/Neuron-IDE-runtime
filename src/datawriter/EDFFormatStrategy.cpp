@@ -8,6 +8,7 @@
 #include <ctime>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/EDFFormatStrategy.hpp>
 #include <datawriter/ExclusiveOutputFile.hpp>
 #include <datawriter/VoltageUnits.hpp>
@@ -110,6 +111,10 @@ std::string_view utf8Prefix(std::string_view utf8, std::size_t maxBytes) {
     return utf8.substr(0, end);
 }
 
+std::string toEdfLabel(const ChannelConfig& channel) {
+    return toEdfText(std::string(kEegLabelPrefix) + channel.label, kEdfLabelLength);
+}
+
 void check(int result, const char* what) {
     if (result != 0) {
         throw std::runtime_error(std::string("EDFFormatStrategy: EDFlib rejected the ") + what);
@@ -153,9 +158,8 @@ EDFFormatStrategy::EDFFormatStrategy(const DeviceConfig& config, Variant variant
         if (!channel.enabled) {
             continue;
         }
-        const std::string label  = std::string(kEegLabelPrefix) + channel.label;
-        const std::string stored = toEdfText(label, kEdfLabelLength);
-        if (stored != label) {
+        const std::string stored = toEdfLabel(channel);
+        if (stored != std::string(kEegLabelPrefix) + channel.label) {
             LOG_WARNING(logger(),
                         "EDF signal labels hold 16 ASCII characters; channel '{}' is stored as "
                         "'{}'",
@@ -200,7 +204,16 @@ void EDFFormatStrategy::open(const std::string& filepath) {
     }
 }
 
-void EDFFormatStrategy::writeHeader() {
+void EDFFormatStrategy::writeHeader(const ChannelInfo& info) {
+    if (info.channels.size() != channels.size() || info.sampleRateHz != sampleRateHz) {
+        throw std::invalid_argument(
+            "EDFFormatStrategy: channel info does not match the device config");
+    }
+    for (std::size_t index = 0; index < channels.size(); ++index) {
+        const ChannelConfig& channel = info.channels[index];
+        channels[index] = {toEdfLabel(channel), voltsPerUnit(channel) * kMicrovoltsPerVolt};
+    }
+
     for (std::size_t index = 0; index < channels.size(); ++index) {
         const auto signal = static_cast<int>(index);
         check(edf_set_samplefrequency(handle, signal, samplesPerRecord), "sample count");
