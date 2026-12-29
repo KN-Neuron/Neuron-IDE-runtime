@@ -6,7 +6,7 @@
 #include <string>
 
 #include "neuronide.pb.h"
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 
 namespace utils {
@@ -38,7 +38,7 @@ inline NeuronIDE::Scene buildSimpleScene(const SimpleSceneParams& params = {}) {
 inline std::shared_ptr<Scene> parseProtoScene(const NeuronIDE::Scene& scene) {
     std::stringstream stream;
     scene.SerializeToOstream(&stream);
-    return Parser::parseStream(stream);
+    return scene_parser::parseStream(stream);
 }
 
 }  // namespace utils

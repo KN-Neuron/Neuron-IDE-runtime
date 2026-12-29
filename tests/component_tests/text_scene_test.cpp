@@ -7,7 +7,7 @@
 #include <string>
 
 #include "neuronide.pb.h"
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneObject.hpp"
 #include "scene/components/TextRenderer.hpp"
@@ -58,7 +58,7 @@ class TextSceneTest : public ::testing::Test {
     }
 
     std::shared_ptr<Scene> parseExperiment() const {
-        return Parser::parse(experimentPath().string());
+        return scene_parser::parse(experimentPath().string());
     }
 
    private:

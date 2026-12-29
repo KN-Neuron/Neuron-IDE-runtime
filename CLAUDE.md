@@ -10,7 +10,7 @@ You are in the **runtime** repo. Read the system overview below first.
 - CI runs `ci/checks.sh` in the `ci/Dockerfile` image (Ubuntu 24.04, published to ghcr.io under
   the file's git hash); `ci/run-locally.sh` runs the same checks in it. A new system dependency
   goes into the Dockerfile too, or CI can't find it (README §9).
-- Layout: `include/` headers, `src/` impl, `src/parser/Parser.cpp` turns a `.neuroz`/`.pb` file
+- Layout: `include/` headers, `src/` impl, `src/parser/SceneParser.cpp` turns a `.neuroz`/`.pb` file
   into a `Scene`, `scene/components/` component classes, `tests/{unit,component,cli}_tests/`.
 - Logging: `LOG_*(logging::logger(logging::Subsystem::…), "…{}", …)` from
   `<logging/Logging.hpp>` (Quill, README §3 "Logging"); never `std::cout` / `std::cerr`.

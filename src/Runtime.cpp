@@ -5,7 +5,6 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <config/ConfigParser.hpp>
 #include <ctime>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
@@ -17,7 +16,8 @@
 #include <logging/Logging.hpp>
 #include <lslreader/LSLReader.hpp>
 #include <memory>
-#include <parser/Parser.hpp>
+#include <parser/ConfigParser.hpp>
+#include <parser/SceneParser.hpp>
 #include <renderer/Renderer.hpp>
 #include <scene/Scene.hpp>
 #include <stdexcept>
@@ -166,10 +166,10 @@ Runtime::Runtime(const RuntimePaths& paths) : Runtime(paths, defaultRenderTarget
 Runtime::Runtime(const RuntimePaths& paths, const RenderTargetFactory& renderTargetFactory,
                  std::chrono::milliseconds acquisitionTimeout)
     : paths(paths),
-      config(ConfigParser::parse(paths.config)),
+      config(config_parser::parse(paths.config)),
       acquisitionTimeout(acquisitionTimeout),
       ownerThread(std::this_thread::get_id()),
-      scene(Parser::parse(paths.experiment)),
+      scene(scene_parser::parse(paths.experiment)),
       eegQueue(std::make_shared<moodycamel::ConcurrentQueue<EEGData>>()),
       markerQueue(std::make_shared<moodycamel::ConcurrentQueue<Marker>>()) {
     if (!renderTargetFactory) {
