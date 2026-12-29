@@ -4,6 +4,7 @@
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
 #include <datawriter/CSVFormatStrategy.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/DataWriter.hpp>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,7 @@ constexpr float  kChannelThree    = 3.75F;
 constexpr double kEegTimestamp    = 12.5;
 constexpr double kMarkerTimestamp = 13.25;
 constexpr auto   kWriteWait       = std::chrono::milliseconds(50);
+constexpr double kSampleRate      = 250.0;
 
 fs::path makeTempFilePath(const std::string& nameStem) {
     const auto uniqueSuffix =
@@ -40,6 +42,10 @@ std::vector<std::string> readAllLines(const fs::path& filePath) {
 
     return lines;
 }
+
+ChannelInfo makeChannelInfo() {
+    return {{{0, "Fz", true, "uV"}, {1, "Cz", true, "uV"}, {2, "Pz", true, "uV"}}, kSampleRate};
+}
 }  // namespace
 
 TEST(DataWriterTest, WritesCsvHeaderOnStart) {
@@ -50,13 +56,13 @@ TEST(DataWriterTest, WritesCsvHeaderOnStart) {
 
     {
         DataWriter writer(std::make_unique<CSVFormatStrategy>());
-        writer.start(filePath.string(), eegQueue, markerQueue);
+        writer.start(filePath.string(), makeChannelInfo(), eegQueue, markerQueue);
         writer.stop();
     }
 
     const auto lines = readAllLines(filePath);
-    ASSERT_FALSE(lines.empty());
-    EXPECT_EQ(lines.front(), "type,timestamp,payload");
+    ASSERT_EQ(lines.size(), 1U);
+    EXPECT_EQ(lines.front(), "type,timestamp,sample_rate_hz,marker,Fz (uV),Cz (uV),Pz (uV)");
 
     fs::remove(filePath);
 }
@@ -72,16 +78,15 @@ TEST(DataWriterTest, FlushesEegAndMarkerRecords) {
 
     {
         DataWriter writer(std::make_unique<CSVFormatStrategy>());
-        writer.start(filePath.string(), eegQueue, markerQueue);
+        writer.start(filePath.string(), makeChannelInfo(), eegQueue, markerQueue);
         std::this_thread::sleep_for(kWriteWait);
         writer.stop();
     }
 
     const auto lines = readAllLines(filePath);
-    ASSERT_GE(lines.size(), 3U);
-    EXPECT_EQ(lines[0], "type,timestamp,payload");
-    EXPECT_EQ(lines[1], "eeg,12.5,\"1.25,2.5,3.75\"");
-    EXPECT_EQ(lines[2], "marker,13.25,\"stimulus_on\"");
+    ASSERT_EQ(lines.size(), 3U);
+    EXPECT_EQ(lines[1], "eeg,12.5,250,,1.25,2.5,3.75");
+    EXPECT_EQ(lines[2], "marker,13.25,250,stimulus_on,,,");
 
     fs::remove(filePath);
 }
@@ -120,7 +125,7 @@ TEST(CSVFormatStrategyTest, WritesThroughTheCreatedFileEvenIfThePathIsReplaced) 
         other << "other recording\n";
     }
 
-    strategy.writeHeader();
+    strategy.writeHeader(makeChannelInfo());
     strategy.close();
 
     const auto otherLines = readAllLines(filePath);
@@ -129,8 +134,41 @@ TEST(CSVFormatStrategyTest, WritesThroughTheCreatedFileEvenIfThePathIsReplaced) 
 
     const auto ownLines = readAllLines(movedPath);
     ASSERT_EQ(ownLines.size(), 1U);
-    EXPECT_EQ(ownLines.front(), "type,timestamp,payload");
+    EXPECT_EQ(ownLines.front(), "type,timestamp,sample_rate_hz,marker,Fz (uV),Cz (uV),Pz (uV)");
 
     fs::remove(filePath);
     fs::remove(movedPath);
+}
+
+TEST(CSVFormatStrategyTest, KeepsTimestampPrecision) {
+    const auto filePath = makeTempFilePath("csv_precision");
+    {
+        CSVFormatStrategy strategy;
+        strategy.open(filePath.string());
+        // NOLINTNEXTLINE(readability-magic-numbers)
+        strategy.writeEEGData(EEGData{123456.789012345, {}});
+    }
+
+    const auto lines = readAllLines(filePath);
+    ASSERT_EQ(lines.size(), 1U);
+    EXPECT_DOUBLE_EQ(std::stod(lines.front().substr(4)), 123456.789012345);
+
+    fs::remove(filePath);
+}
+
+TEST(CSVFormatStrategyTest, EscapesLabelsAndMarkerNames) {
+    const auto filePath = makeTempFilePath("csv_escape");
+    {
+        CSVFormatStrategy strategy;
+        strategy.open(filePath.string());
+        strategy.writeHeader({{{0, "A,1", true, ""}}, kSampleRate});
+        strategy.writeMarker(Marker{"say \"go\"", 1.0});
+    }
+
+    const auto lines = readAllLines(filePath);
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_EQ(lines[0], "type,timestamp,sample_rate_hz,marker,\"A,1\"");
+    EXPECT_EQ(lines[1], "marker,1,250,\"say \"\"go\"\"\",");
+
+    fs::remove(filePath);
 }

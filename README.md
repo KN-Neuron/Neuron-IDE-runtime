@@ -319,6 +319,18 @@ are **not** acquired: `LSLReader` drops them from every sample.
 Plain EDF and BDF are not offered: they have no annotations, so the markers
 would be lost.
 
+
+A header row, then one row per EEG sample or marker. `sample_rate_hz` is the
+rate the config expects. After `marker` comes one column per enabled channel, as
+`<label> (<unit>)`, in config declaration order. Marker rows leave the channel
+columns empty.
+
+```
+type,timestamp,sample_rate_hz,marker,Fz (uV),Pz (uV)
+eeg,1234.567891,250,,1.25,2.5
+marker,1234.570012,250,stimulus_on,,
+```
+
 Common to FIFF, EDF+ and BDF+:
 
 - Only *enabled* channels are stored, in config order.

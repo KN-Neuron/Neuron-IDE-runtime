@@ -9,6 +9,7 @@
 #include <ctime>
 #include <data_structures/EEGData.hpp>
 #include <data_structures/Marker.hpp>
+#include <datawriter/ChannelInfo.hpp>
 #include <datawriter/DataFormatStrategyFactory.hpp>
 #include <datawriter/DataWriter.hpp>
 #include <datawriter/IDataFormatStrategy.hpp>
@@ -262,7 +263,17 @@ bool Runtime::awaitAcquisition() {
 
 void Runtime::startRecording() {
     outputFilePath = makeOutputPath();
-    dataWriter->start(outputFilePath, eegQueue, markerQueue);
+
+    // Create channel info used by writers
+    ChannelInfo info;
+    info.sampleRateHz = config.lsl.expectedSampleRateHz;
+    for (const ChannelConfig& channel : config.channels) {
+        if (channel.enabled) {
+            info.channels.push_back(channel);
+        }
+    }
+
+    dataWriter->start(outputFilePath, info, eegQueue, markerQueue);
     LOG_INFO(logger(), "Recording to '{}'", outputFilePath);
 }
 

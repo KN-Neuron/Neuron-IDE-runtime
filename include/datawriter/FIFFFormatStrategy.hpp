@@ -50,7 +50,9 @@ class FIFFFormatStrategy : public IDataFormatStrategy {
     // blocks; a file that was never closed lacks its markers.
     void close() override;
 
-    void writeHeader() override;
+    // `info` must describe as many channels, at the same rate, as the config the
+    // strategy was built from; throws std::invalid_argument otherwise.
+    void writeHeader(const ChannelInfo& info) override;
     void writeEEGData(const EEGData& data) override;
     void writeMarker(const Marker& marker) override;
 
