@@ -9,8 +9,8 @@
 
 class Image;
 
-// What a component creator may need beyond its own proto message and owner. Parser builds one per
-// scene and hands it to every creator.
+// What a component creator may need beyond its own proto message and owner. scene_parser builds one
+// per scene and hands it to every creator.
 class ComponentBuildContext {
    public:
     // `assetRoot` is the folder that relative asset paths in the experiment file resolve against:

@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <config/ConfigParser.hpp>
 #include <config/DeviceConfig.hpp>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <parser/ConfigParser.hpp>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -57,7 +57,7 @@ constexpr const char* kMinimalConfig = R"json({
 
 DeviceConfig parseString(const std::string& jsonText) {
     std::istringstream stream(jsonText);
-    return ConfigParser::parseStream(stream);
+    return config_parser::parseStream(stream);
 }
 
 // A minimal valid config carrying the given raw config_version value.
@@ -91,7 +91,7 @@ fs::path writeTempConfig(const std::string& content) {
 
 TEST(ConfigParserTest, ParsesTopLevelMetadata) {
     const DeviceConfig config = parseString(kSampleConfig);
-    EXPECT_EQ(config.configVersion.major, ConfigParser::kSupportedConfigMajor);
+    EXPECT_EQ(config.configVersion.major, config_parser::kSupportedConfigMajor);
     EXPECT_EQ(config.configVersion.minor, 0);
     EXPECT_EQ(config.deviceName, "OpenBCI Cyton 8ch");
     EXPECT_EQ(config.montageStandard, "10-20");
@@ -99,7 +99,7 @@ TEST(ConfigParserTest, ParsesTopLevelMetadata) {
 
 TEST(ConfigParserTest, AcceptsNewerMinorOfSupportedMajor) {
     const DeviceConfig config = parseString(withVersion("1.7"));
-    EXPECT_EQ(config.configVersion, (ConfigVersion{ConfigParser::kSupportedConfigMajor, 7}));
+    EXPECT_EQ(config.configVersion, (ConfigVersion{config_parser::kSupportedConfigMajor, 7}));
 }
 
 TEST(ConfigParserTest, UnsupportedMajorVersionThrows) {
@@ -340,7 +340,7 @@ TEST(ConfigParserTest, OptionalSectionsDefaultWhenAbsent) {
 TEST(ConfigParserTest, ParsesFromFilePath) {
     const fs::path path = writeTempConfig(kSampleConfig);
 
-    const DeviceConfig config = ConfigParser::parse(path.string());
+    const DeviceConfig config = config_parser::parse(path.string());
     EXPECT_EQ(config.deviceName, "OpenBCI Cyton 8ch");
     EXPECT_EQ(config.lsl.name, "obci_eeg1");
 
@@ -348,13 +348,13 @@ TEST(ConfigParserTest, ParsesFromFilePath) {
 }
 
 TEST(ConfigParserTest, MissingFileThrows) {
-    EXPECT_THROW(ConfigParser::parse("/no/such/neuronide_config_file.json"), std::runtime_error);
+    EXPECT_THROW(config_parser::parse("/no/such/neuronide_config_file.json"), std::runtime_error);
 }
 
 TEST(ConfigParserTest, InvalidFileContentThrows) {
     const fs::path path = writeTempConfig("{ this is not json");
 
-    EXPECT_THROW(ConfigParser::parse(path.string()), std::runtime_error);
+    EXPECT_THROW(config_parser::parse(path.string()), std::runtime_error);
 
     fs::remove(path);
 }

@@ -5,7 +5,7 @@
 #include <string>
 
 #include "neuronide.pb.h"
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneObject.hpp"
 #include "utils/SdlTestUtils.hpp"
@@ -50,7 +50,7 @@ TEST(ComponentRegistrationTest, EveryImplementedComponentIsLinkedIn) {
 
     std::stringstream stream;
     ASSERT_TRUE(proto.SerializeToOstream(&stream));
-    const auto scene = Parser::parseStream(stream, assets.path());
+    const auto scene = scene_parser::parseStream(stream, assets.path());
 
     for (const auto& object : scene->getObjects()) {
         EXPECT_EQ(object->components.size(), 1U)

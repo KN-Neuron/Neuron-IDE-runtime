@@ -45,7 +45,7 @@ struct DeviceConfig {
     // ones no single member can check (channel count matching the stream, unique
     // in-range indices), and throws std::invalid_argument on the first failure.
     //
-    // A DeviceConfig returned by ConfigParser has already passed this. One
+    // A DeviceConfig returned by config_parser has already passed this. One
     // assembled by hand has not - call it before handing the config to a
     // consumer such as LSLReader.
     void validate() const;

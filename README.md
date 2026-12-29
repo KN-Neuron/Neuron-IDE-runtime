@@ -61,8 +61,8 @@ The design follows a **game-engine-like component model**: a `Scene` owns
 
 ```mermaid
 flowchart LR
-    File[Experiment file<br/>protobuf] --> Parser
-    Parser -->|builds| Scene
+    File[Experiment file<br/>protobuf] --> scene_parser
+    scene_parser -->|builds| Scene
 
     subgraph Threads
         Renderer
@@ -81,8 +81,8 @@ flowchart LR
     DataWriter --> Out[Output file<br/>CSV]
 ```
 
-- **Parser** reads the protobuf experiment file and produces a `Scene`
-  (objects + components). Stateless entry point: `Parser::parse(path)`.
+- **scene_parser** reads the protobuf experiment file and produces a `Scene`
+  (objects + components). Stateless entry point: `scene_parser::parse(path)`.
 - **Renderer** owns the SDL window, runs the update→render loop, and uses **vsync**
   so it can timestamp markers at the *actual* moment of screen refresh. Components
   emit marker names during `update`; the Renderer stamps them with
@@ -152,7 +152,7 @@ every new component type gets a line there.
 
 After construction, a component goes through two hooks, both before the first frame:
 
-1. `onSceneReady(Scene&)`, called by `Parser` once every object exists, to resolve
+1. `onSceneReady(Scene&)`, called by `scene_parser` once every object exists, to resolve
    and subscribe to events.
 2. `onRenderTargetReady(const std::shared_ptr<SDL_Renderer>&)`, called by the
    `Renderer` constructor once the render target exists, to create GPU resources such
@@ -308,14 +308,14 @@ are **not** acquired: `LSLReader` drops them from every sample.
 
 ### Validation contract
 
-Mapping and validation are separate jobs. `ConfigParser` only turns JSON into
+Mapping and validation are separate jobs. `config_parser` only turns JSON into
 structs — presence of keys, types, array shape. Every *semantic* rule (non-empty
 stream identity, positive rate, channel count matching the stream, unique
 in-range indices) lives on the config types themselves as `validate()`, because
 none of those rules are about JSON and they must hold for any producer:
 
 ```cpp
-DeviceConfig config = ConfigParser::parse("config.json");  // already validated
+DeviceConfig config = config_parser::parse("config.json");  // already validated
 ```
 ```cpp
 DeviceConfig config;      // hand-assembled: no guarantees
@@ -323,7 +323,7 @@ config.lsl.name = ...;
 config.validate();        // throws std::invalid_argument on the first broken rule
 ```
 
-**A `DeviceConfig` returned by `ConfigParser` has passed `validate()`. One you
+**A `DeviceConfig` returned by `config_parser` has passed `validate()`. One you
 assemble yourself has not** — call it before handing the config to a consumer.
 `LSLReader` validates in its constructor rather than trusting its caller, since
 it indexes into raw samples with the configured channel offsets.
@@ -336,12 +336,12 @@ stream at runtime.
 
 ### Schema versioning
 
-`config_version` is `"MAJOR.MINOR"` and is the **first** thing `ConfigParser`
+`config_version` is `"MAJOR.MINOR"` and is the **first** thing `config_parser`
 validates — on an unsupported schema every later complaint would be a misleading
 "missing field" message instead of "your config is newer than this runtime".
 
 - **MAJOR** — breaking change: a field moved, was renamed, or changed meaning.
-  A runtime rejects any major other than `ConfigParser::kSupportedConfigMajor`.
+  A runtime rejects any major other than `config_parser::kSupportedConfigMajor`.
 - **MINOR** — additive, backward-compatible change: new optional keys. Any minor
   of the supported major is accepted, and unknown keys are ignored, so a `1.7`
   file still runs on a runtime that only knows `1.0`.
@@ -413,14 +413,14 @@ correct when `SDL_RenderPresent` waits for the refresh.
 
 | Area / class                | Status        | Notes                                                        |
 | --------------------------- | ------------- | ------------------------------------------------------------ |
-| `Parser`                    | Implemented   | protobuf → `Scene`                                           |
+| `scene_parser`              | Implemented   | protobuf → `Scene`                                           |
 | `Scene` / `SceneObject`     | Implemented   | component containers                                          |
 | `Component` (base)          | Implemented   | abstract `update` / `render`                                 |
 | `ComponentRegistry`         | Implemented   | proto-type → factory, macro-based self-registration          |
 | Scene components            | **Partial**   | 5 of the 9 MVP components have a C++ class, see [Components](#components) |
 | `Renderer`                  | Implemented   | SDL + vsync, marker timestamping                             |
 | `LSLReader`                 | Implemented   | LSL inlet → `eegQueue`, clock-synced (see §4); driven by `DeviceConfig`, enabled channels only, re-resolves lost streams, reports `AcquisitionState` |
-| `ConfigParser`              | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
+| `config_parser`             | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
 | Config `validate()`         | Implemented   | semantic rules on the config types themselves, independent of JSON (see §5) |
 | `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`                          |
 | `DataFormatStrategyFactory` | Implemented   | `output.format` → format strategy; unknown formats rejected  |
@@ -453,7 +453,7 @@ Update the row in the same PR that changes it.
 - **In review**: the implementation is in an open PR.
 - **Partial**: exists, with the gaps listed in its row.
 - **Planned**: the proto message exists, the C++ class does not. The parser **drops such
-  components silently** (`ComponentRegistry::build` returns `nullptr` and `Parser` skips
+  components silently** (`ComponentRegistry::build` returns `nullptr` and `scene_parser` skips
   it), so a scene that uses one loads without error and the component does nothing.
 - **Not started**: neither a proto message nor a class. Adding the message comes first and
   is a cross-team change (backend proto and dataclasses, launcher copy, frontend editor; see
@@ -518,8 +518,8 @@ Neuron-IDE-runtime/       # the C++ runtime (git repo)
   │   └── tests/            # .pbtxt fixtures + compiled .pb
   ├── include/              # public headers, mirrored by src/
   │   ├── data_structures/  # EEGData, Marker, Context
-  │   ├── config/           # ConfigParser + DeviceConfig / LSLConfig / ChannelConfig / ConfigVersion
-  │   ├── parser/           # Parser
+  │   ├── config/           # DeviceConfig / LSLConfig / ChannelConfig / ConfigVersion
+  │   ├── parser/           # scene_parser, config_parser
   │   ├── scene/            # Scene, SceneObject, components/
   │   ├── renderer/         # Renderer
   │   ├── lslreader/        # LSLReader

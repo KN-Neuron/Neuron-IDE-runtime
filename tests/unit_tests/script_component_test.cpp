@@ -15,7 +15,7 @@
 #include "events/MarkerEventLink.hpp"
 #include "events/Subscription.hpp"
 #include "neuronide.pb.h"
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneObject.hpp"
 #include "scene/components/ScriptComponent.hpp"
@@ -81,7 +81,7 @@ class ScriptComponentTest : public ::testing::Test {
 
         std::stringstream stream;
         proto.SerializeToOstream(&stream);
-        return Parser::parseStream(stream, folder.path());
+        return scene_parser::parseStream(stream, folder.path());
     }
 
     // A scene running `source`.

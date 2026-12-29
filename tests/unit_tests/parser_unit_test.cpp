@@ -7,7 +7,7 @@
 #include <string>
 
 #include "neuronide.pb.h"
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneObject.hpp"
 #include "scene/components/BlinkComponent.hpp"
@@ -225,7 +225,7 @@ TEST(ParserComponentTest, DuplicateComponentTypeThrows) {
     std::stringstream stream;
     scene.SerializeToOstream(&stream);
 
-    EXPECT_THROW(Parser::parseStream(stream), std::runtime_error);
+    EXPECT_THROW(scene_parser::parseStream(stream), std::runtime_error);
 }
 
 TEST(ParserComponentTest, MultipleObjectsEachHaveTheirOwnComponents) {
@@ -283,7 +283,7 @@ TEST(ParserEdgeCaseTest, ParserReturnsDifferentObjectEachCall) {
     std::stringstream ss2;
     scene.SerializeToOstream(&ss2);
 
-    auto resultA = Parser::parseStream(ss1);
-    auto resultB = Parser::parseStream(ss2);
+    auto resultA = scene_parser::parseStream(ss1);
+    auto resultB = scene_parser::parseStream(ss2);
     EXPECT_NE(resultA.get(), resultB.get());
 }

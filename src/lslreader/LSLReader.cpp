@@ -30,7 +30,7 @@ quill::Logger* logger() { return logging::logger(logging::Subsystem::LslReader);
 // Offsets of the enabled channels within a pulled sample, in the order the
 // config declares them. Validates the config first: the reader indexes into raw
 // samples with these offsets, so it cannot take the config's invariants on
-// trust, and a hand-built DeviceConfig has not been through ConfigParser.
+// trust, and a hand-built DeviceConfig has not been through config_parser.
 std::vector<std::size_t> validatedChannelOffsets(const DeviceConfig& config) {
     config.validate();
 

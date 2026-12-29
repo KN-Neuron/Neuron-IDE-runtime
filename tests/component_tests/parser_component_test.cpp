@@ -6,14 +6,14 @@
 #include <stdexcept>
 #include <string>
 
-#include "parser/Parser.hpp"
+#include "parser/SceneParser.hpp"
 #include "scene/Scene.hpp"
 #include "scene/SceneObject.hpp"
 #include "scene/components/BlinkComponent.hpp"
 #include "utils/ParserTestUtils.hpp"
 
 TEST(ParserFileTest, ThrowsWhenFileDoesNotExist) {
-    EXPECT_THROW(Parser::parse("/nonexistent/path/scene.pb"), std::runtime_error);
+    EXPECT_THROW(scene_parser::parse("/nonexistent/path/scene.pb"), std::runtime_error);
 }
 
 TEST(ParserFileTest, ReturnsNonNullSceneForValidFile) {
@@ -25,7 +25,7 @@ TEST(ParserFileTest, ReturnsNonNullSceneForValidFile) {
         scene.SerializeToOstream(&out);
     }
 
-    auto result = Parser::parse(path);
+    auto result = scene_parser::parse(path);
     ASSERT_NE(result, nullptr);
 
     std::filesystem::remove(path);

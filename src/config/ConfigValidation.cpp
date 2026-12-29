@@ -1,5 +1,5 @@
 // Semantic rules for the device config types. These are deliberately separate
-// from ConfigParser: none of them are about JSON, so they hold for any producer
+// from config_parser: none of them are about JSON, so they hold for any producer
 // of a config, not just the file parser.
 //
 // Field names in the messages are the JSON keys, since that is what a user edits

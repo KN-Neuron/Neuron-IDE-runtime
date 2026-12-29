@@ -1,4 +1,4 @@
-#include "config/ConfigParser.hpp"
+#include "parser/ConfigParser.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -72,15 +72,15 @@ ConfigVersion requireSupportedVersion(const json& root) {
     const ConfigVersion version =
         parseConfigVersion(requireField<std::string>(root, "config_version", "config root"));
 
-    if (version.major != ConfigParser::kSupportedConfigMajor) {
+    if (version.major != config_parser::kSupportedConfigMajor) {
         throw std::invalid_argument("ConfigParser: config_version " + version.toString() +
                                     " is not supported by this runtime (supports " +
-                                    std::to_string(ConfigParser::kSupportedConfigMajor) + ".x)");
+                                    std::to_string(config_parser::kSupportedConfigMajor) + ".x)");
     }
     return version;
 }
 
-std::vector<ChannelConfig> buildChannels(const json& root) {
+std::vector<ChannelConfig> parseChannels(const json& root) {
     const json& channelsJson = *requireMember(root, "channels", "config root");
     if (!channelsJson.is_array()) {
         throw std::invalid_argument("ConfigParser: 'channels' must be an array");
@@ -102,7 +102,7 @@ std::vector<ChannelConfig> buildChannels(const json& root) {
     return channels;
 }
 
-LSLConfig buildLSLStream(const json& root) {
+LSLConfig parseLSLStream(const json& root) {
     const json& streamJson = *requireMember(root, "lsl_stream", "config root");
 
     LSLConfig lsl;
@@ -117,7 +117,7 @@ LSLConfig buildLSLStream(const json& root) {
     return lsl;
 }
 
-ReferenceConfig buildReference(const json& root) {
+ReferenceConfig parseReference(const json& root) {
     ReferenceConfig reference;
     if (root.contains("reference")) {
         const json& ref  = root.at("reference");
@@ -127,7 +127,7 @@ ReferenceConfig buildReference(const json& root) {
     return reference;
 }
 
-GroundConfig buildGround(const json& root) {
+GroundConfig parseGround(const json& root) {
     GroundConfig ground;
     if (root.contains("ground")) {
         ground.label = requireField<std::string>(root.at("ground"), "label", "ground");
@@ -135,7 +135,7 @@ GroundConfig buildGround(const json& root) {
     return ground;
 }
 
-OutputConfig buildOutput(const json& root) {
+OutputConfig parseOutput(const json& root) {
     OutputConfig output;
     if (root.contains("output")) {
         output.format = requireField<std::string>(root.at("output"), "format", "output");
@@ -145,7 +145,7 @@ OutputConfig buildOutput(const json& root) {
 
 // Unlike the other optional sections, every key in `display` is optional on its
 // own: `{ "index": 1 }` alone is a complete statement ("fullscreen on monitor 1").
-DisplayConfig buildDisplay(const json& root) {
+DisplayConfig parseDisplay(const json& root) {
     DisplayConfig display;
     if (root.contains("display")) {
         const json& displayJson = root.at("display");
@@ -160,7 +160,7 @@ DisplayConfig buildDisplay(const json& root) {
     return display;
 }
 
-ImpedanceConfig buildImpedance(const json& root) {
+ImpedanceConfig parseImpedance(const json& root) {
     ImpedanceConfig impedance;
     if (root.contains("impedance_check")) {
         const json& imp         = root.at("impedance_check");
@@ -171,7 +171,7 @@ ImpedanceConfig buildImpedance(const json& root) {
 }
 }  // namespace
 
-DeviceConfig ConfigParser::parse(const std::string& filePath) {
+DeviceConfig config_parser::parse(const std::string& filePath) {
     std::ifstream file(filePath);
     if (!file.is_open()) {
         throw std::runtime_error("ConfigParser: cannot open file: " + filePath);
@@ -185,7 +185,7 @@ DeviceConfig ConfigParser::parse(const std::string& filePath) {
     }
 }
 
-DeviceConfig ConfigParser::parseStream(std::istream& stream) {
+DeviceConfig config_parser::parseStream(std::istream& stream) {
     json root;
     try {
         root = json::parse(stream);
@@ -202,13 +202,13 @@ DeviceConfig ConfigParser::parseStream(std::istream& stream) {
         config.configVersion   = requireSupportedVersion(root);
         config.deviceName      = requireField<std::string>(root, "device_name", "config root");
         config.montageStandard = requireField<std::string>(root, "montage_standard", "config root");
-        config.lsl             = buildLSLStream(root);
-        config.reference       = buildReference(root);
-        config.ground          = buildGround(root);
-        config.channels        = buildChannels(root);
-        config.impedance       = buildImpedance(root);
-        config.display         = buildDisplay(root);
-        config.output          = buildOutput(root);
+        config.lsl             = parseLSLStream(root);
+        config.reference       = parseReference(root);
+        config.ground          = parseGround(root);
+        config.channels        = parseChannels(root);
+        config.impedance       = parseImpedance(root);
+        config.display         = parseDisplay(root);
+        config.output          = parseOutput(root);
 
         // Mapping is done; the semantic rules belong to the types themselves.
         config.validate();
