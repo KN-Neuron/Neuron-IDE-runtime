@@ -20,6 +20,9 @@ class SystemScheduler {
     // Lower priority runs first; equal priorities run in registration order.
     void add(SystemPhase phase, int priority, System system);
 
+    // Runs before every system added with add(), whatever its priority.
+    void addFirst(SystemPhase phase, System system);
+
     void run(SystemPhase phase, Scene& scene);
 
    private:

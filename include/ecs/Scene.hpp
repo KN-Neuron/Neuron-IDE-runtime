@@ -4,11 +4,13 @@
 
 #include <stdexcept>
 #include <tuple>
+#include <typeindex>
 #include <unordered_set>
 #include <utility>
 
 #include "Common.hpp"
 #include "ComponentStorage.hpp"
+#include "EventQueue.hpp"
 #include "ResourceStorage.hpp"
 #include "SlotMap.hpp"
 #include "SystemScheduler.hpp"
@@ -34,18 +36,29 @@ class Scene {
         return entity;
     }
 
-    // Adds a component, replacing one of the same type. Throws std::invalid_argument
-    // if the entity is not from this scene. The reference stays valid only until
-    // component with the same key is added or removed.
+    // Adds a component, replacing existing components of its type.
     template <ComponentType T>
     T& addComponent(Entity entity, T component = {}) {
         if (!entityMap.is_valid(entity)) {
             throw std::invalid_argument("component added to an unknown entity");
         }
         const ComponentKey key = componentKey(component);
-        // Marked before the call, so initialize() may itself add such a component.
         if (initializedKeys.insert(key).second) component.initialize(*this);
         return componentStorage.insert(key, entity, std::move(component));
+    }
+
+    template <typename First, typename... Rest>
+    void registerEvents() {
+        registerEvent<First>();
+        (registerEvent<Rest>(), ...);
+    }
+
+    // Same as DI, useful for registering listeners or firing events once, when initializing.
+    template <typename... Params>
+    auto fetch() {
+        static_assert((Injectable<Params> && ...), "every parameter needs a ViewParam<T>");
+        using Result = std::tuple<decltype(ViewParam<Params>::fetch(*this))...>;
+        return Result{ViewParam<Params>::fetch(*this)...};
     }
 
     template <typename F>
@@ -59,6 +72,18 @@ class Scene {
     void runPhase(SystemPhase phase);
 
    private:
+    template <typename T>
+    void registerEvent() {
+        if (!registeredEvents.insert(typeid(T)).second) {
+            return;
+        }
+        if (!resourceStorage.contains<EventQueue<T>>()) {
+            resourceStorage.insert(EventQueue<T>{});
+        }
+        scheduler.addFirst(SystemPhase::PreUpdate,
+                           [](Scene& scene) { scene.resources().get<EventQueue<T>>().swap(); });
+    }
+
     // Wraps `fn` so that its parameters are injected when it runs.
     template <typename F>
     static System makeSystem(F fn) {
@@ -80,6 +105,7 @@ class Scene {
     SystemScheduler       scheduler;
 
     std::unordered_set<ComponentKey, ComponentKeyHash> initializedKeys;
+    std::unordered_set<std::type_index>                registeredEvents;
 };
 
 }  // namespace ecs
