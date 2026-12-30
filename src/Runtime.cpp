@@ -12,14 +12,15 @@
 #include <datawriter/DataFormatStrategyFactory.hpp>
 #include <datawriter/DataWriter.hpp>
 #include <datawriter/IDataFormatStrategy.hpp>
+#include <ecs/Scene.hpp>
 #include <exception>
+#include <experiment/resources/ExperimentInfo.hpp>
 #include <filesystem>
 #include <logging/Logging.hpp>
 #include <lslreader/LSLReader.hpp>
 #include <memory>
 #include <parser/Parser.hpp>
 #include <renderer/Renderer.hpp>
-#include <scene/Scene.hpp>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -191,7 +192,7 @@ Runtime::Runtime(const RuntimePaths& paths, const RenderTargetFactory& renderTar
     lslReader  = std::make_unique<LSLReader>(config);
     dataWriter = std::make_unique<DataWriter>(std::move(formatStrategy));
 
-    sdlRenderer = renderTargetFactory(scene->getExperimentName(), config.display);
+    sdlRenderer = renderTargetFactory(experimentName(), config.display);
     if (!sdlRenderer) {
         throw std::runtime_error("Runtime: render target factory returned no renderer");
     }
@@ -206,14 +207,17 @@ Runtime::Runtime(const RuntimePaths& paths, const RenderTargetFactory& renderTar
 
 Runtime::~Runtime() { shutdown(); }
 
+const std::string& Runtime::experimentName() const {
+    return scene->resources().get<experiment::ExperimentInfo>().name;
+}
+
 // <experiment>_<local time>.<ext>, e.g. "ssvep_20261009T143012.csv". A numeric
 // suffix keeps a second recording started within the same second from reusing
 // the name; the format strategy refuses to overwrite regardless, so losing a
 // race on the name fails loudly instead of destroying a recording.
 std::string Runtime::makeOutputPath() const {
-    const std::string stem =
-        sanitizeForFileName(scene->getExperimentName()) + "_" + localTimestamp();
-    const fs::path directory(paths.outputDir);
+    const std::string stem = sanitizeForFileName(experimentName()) + "_" + localTimestamp();
+    const fs::path    directory(paths.outputDir);
 
     fs::path candidate = directory / (stem + "." + outputExtension);
     for (int attempt = 2; fs::exists(candidate); ++attempt) {

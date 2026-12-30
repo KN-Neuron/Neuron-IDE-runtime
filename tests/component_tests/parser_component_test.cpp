@@ -7,9 +7,6 @@
 #include <string>
 
 #include "parser/Parser.hpp"
-#include "scene/Scene.hpp"
-#include "scene/SceneObject.hpp"
-#include "scene/components/BlinkComponent.hpp"
 #include "utils/ParserTestUtils.hpp"
 
 TEST(ParserFileTest, ThrowsWhenFileDoesNotExist) {
@@ -29,4 +26,34 @@ TEST(ParserFileTest, ReturnsNonNullSceneForValidFile) {
     ASSERT_NE(result, nullptr);
 
     std::filesystem::remove(path);
+}
+
+// Bindings are resolved while the file is parsed, so this also checks they can name object events.
+TEST(MarkerEmitterIntegration, MarksAnObjectActivatingAndDeactivating) {
+    NeuronIDE::Scene proto;
+    proto.set_project_name("Markers");
+    auto* stimulus = proto.add_scene_objects();
+    stimulus->set_name("Stimulus");
+    stimulus->set_is_visible(false);
+    auto* emitter = proto.add_scene_objects();
+    emitter->set_name("Emitter");
+    emitter->set_is_visible(true);
+    auto* bindings = emitter->add_components()->mutable_marker_emitter();
+    for (const auto& [event, marker] :
+         {std::pair{"activate", "stimulus_on"}, std::pair{"deactivate", "stimulus_off"}}) {
+        auto* binding = bindings->add_bindings();
+        binding->set_target_object("Stimulus");
+        binding->set_target_event(event);
+        binding->set_marker_name(marker);
+    }
+
+    const auto scene      = utils::parseProtoScene(proto);
+    auto*      appearance = utils::componentOf<experiment::Appearance>(*scene, "Stimulus");
+
+    EXPECT_TRUE(utils::runFrame(*scene).empty());
+    appearance->visible = true;
+    EXPECT_EQ(utils::runFrame(*scene), std::vector<std::string>{"stimulus_on"});
+    EXPECT_TRUE(utils::runFrame(*scene).empty());
+    appearance->visible = false;
+    EXPECT_EQ(utils::runFrame(*scene), std::vector<std::string>{"stimulus_off"});
 }

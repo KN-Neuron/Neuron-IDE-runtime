@@ -1,11 +1,12 @@
 #include "renderer/Renderer.hpp"
 
 #include <logging/Logging.hpp>
+#include <utility>
+#include <vector>
 
-#include "data_structures/Context.hpp"
 #include "data_structures/Marker.hpp"
+#include "experiment/Experiment.hpp"
 #include "lsl_cpp.h"
-#include "scene/Scene.hpp"
 
 namespace {
 quill::Logger* logger() { return logging::logger(logging::Subsystem::Renderer); }
@@ -17,7 +18,8 @@ void Renderer::SDLWindowDeleter::operator()(SDL_Window* window) const {
     }
 }
 
-Renderer::Renderer(const std::shared_ptr<Scene>& scene, std::shared_ptr<SDL_Renderer> sdlRenderer,
+Renderer::Renderer(const std::shared_ptr<ecs::Scene>&                   scene,
+                   std::shared_ptr<SDL_Renderer>                        sdlRenderer,
                    std::shared_ptr<moodycamel::ConcurrentQueue<Marker>> markerQueue)
     : window(nullptr, SDLWindowDeleter{}),
       sdlRenderer(std::move(sdlRenderer)),
@@ -30,7 +32,8 @@ Renderer::Renderer(const std::shared_ptr<Scene>& scene, std::shared_ptr<SDL_Rend
 
 void Renderer::prepareScene() {
     if (auto scene = currentScene.lock(); scene && sdlRenderer) {
-        scene->onRenderTargetReady(sdlRenderer);
+        scene->resources().get<experiment::RenderContext>().target = sdlRenderer;
+        experiment::uploadAssets(*scene);
     }
 }
 
@@ -54,7 +57,7 @@ bool Renderer::pollEvents() {
 }
 
 void Renderer::render(const std::stop_token& stoken) {
-    std::vector<std::string> currentFrameMarkers;
+    std::vector<std::string> frameMarkers;
     auto                     lastTime = std::chrono::high_resolution_clock::now();
 
     while (!stoken.stop_requested()) {
@@ -62,28 +65,33 @@ void Renderer::render(const std::stop_token& stoken) {
         double deltaTime   = std::chrono::duration<double>(currentTime - lastTime).count();
         lastTime           = currentTime;
 
-        currentFrameMarkers.clear();
-        Context ctx{deltaTime, &currentFrameMarkers};
-
         if (pollEvents()) {
             return;
         }
 
-        if (auto scene = currentScene.lock()) {
-            scene->update(ctx);
+        const auto scene = currentScene.lock();
+        if (scene) {
+            scene->resources().get<experiment::Time>().deltaSeconds = deltaTime;
+            scene->runPhase(ecs::SystemPhase::PreUpdate);
+            scene->runPhase(ecs::SystemPhase::Update);
+            scene->runPhase(ecs::SystemPhase::PostUpdate);
         }
 
         SDL_RenderClear(sdlRenderer.get());
 
-        if (auto scene = currentScene.lock()) {
-            scene->render(sdlRenderer.get());
+        if (scene) {
+            scene->runPhase(ecs::SystemPhase::Render);
         }
 
         SDL_RenderPresent(sdlRenderer.get());
 
         double exactTime = lsl::local_clock();
 
-        for (const auto& markerName : currentFrameMarkers) {
+        frameMarkers.clear();
+        if (scene) {
+            frameMarkers.swap(scene->resources().get<experiment::FrameMarkers>().pending);
+        }
+        for (const auto& markerName : frameMarkers) {
             markerQueue->enqueue(Marker{markerName, exactTime});
         }
     }

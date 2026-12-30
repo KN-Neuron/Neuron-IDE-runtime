@@ -8,9 +8,6 @@
 
 #include "neuronide.pb.h"
 #include "parser/Parser.hpp"
-#include "scene/Scene.hpp"
-#include "scene/SceneObject.hpp"
-#include "scene/components/BlinkComponent.hpp"
 #include "utils/ParserTestUtils.hpp"
 
 namespace {
@@ -27,14 +24,13 @@ constexpr double kNegPosY     = -100.0;
 constexpr double kNegRotation = -90.0;
 
 constexpr double kBlinkFreq2Hz = 2.0;
-constexpr double kBlinkFreq3Hz = 3.0;
 }  // namespace
 
 //  Grupa: Parser -- nazwa projektu (Scene.project_name)
 TEST(ParserSceneNameTest, SetsProjectName) {
     auto scene  = utils::buildSimpleScene({.projectName = "MojProjekt"});
     auto result = utils::parseProtoScene(scene);
-    EXPECT_EQ(result->getExperimentName(), "MojProjekt");
+    EXPECT_EQ(result->resources().get<experiment::ExperimentInfo>().name, "MojProjekt");
 }
 
 TEST(ParserSceneNameTest, EmptyProjectNameThrowsError) {
@@ -47,13 +43,13 @@ TEST(ParserObjectCountTest, EmptySceneHasNoObjects) {
     NeuronIDE::Scene protoScene;
     protoScene.set_project_name("EmptyScene");
     auto result = utils::parseProtoScene(protoScene);
-    EXPECT_TRUE(result->getObjects().empty());
+    EXPECT_EQ(utils::objectCount(*result), 0U);
 }
 
 TEST(ParserObjectCountTest, SingleObjectIsLoaded) {
     auto scene  = utils::buildSimpleScene({.projectName = "P", .objectName = "Obj1"});
     auto result = utils::parseProtoScene(scene);
-    EXPECT_EQ(result->getObjects().size(), 1U);
+    EXPECT_EQ(utils::objectCount(*result), 1U);
 }
 
 TEST(ParserObjectCountTest, MultipleObjectsAreAllLoaded) {
@@ -67,28 +63,28 @@ TEST(ParserObjectCountTest, MultipleObjectsAreAllLoaded) {
     }
 
     auto result = utils::parseProtoScene(scene);
-    EXPECT_EQ(static_cast<int>(result->getObjects().size()), kMultipleObjects);
+    EXPECT_EQ(static_cast<int>(utils::objectCount(*result)), kMultipleObjects);
 }
 
 //  Grupa: Parser -- atrybuty SceneObject
 TEST(ParserSceneObjectTest, ObjectNameIsCorrect) {
     auto scene  = utils::buildSimpleScene({.projectName = "P", .objectName = "MojaRakieta"});
     auto result = utils::parseProtoScene(scene);
-    EXPECT_EQ(result->getObjects()[0]->name, "MojaRakieta");
+    EXPECT_TRUE(experiment::findByName(*result, "MojaRakieta").has_value());
 }
 
 TEST(ParserSceneObjectTest, ObjectIsActiveWhenIsVisibleTrue) {
     auto scene =
         utils::buildSimpleScene({.projectName = "P", .objectName = "Obj", .isVisible = true});
     auto result = utils::parseProtoScene(scene);
-    EXPECT_TRUE(result->getObjects()[0]->isActive);
+    EXPECT_TRUE(utils::componentOf<experiment::Appearance>(*result, "Obj")->visible);
 }
 
 TEST(ParserSceneObjectTest, ObjectIsInactiveWhenIsVisibleFalse) {
     auto scene =
         utils::buildSimpleScene({.projectName = "P", .objectName = "Obj", .isVisible = false});
     auto result = utils::parseProtoScene(scene);
-    EXPECT_FALSE(result->getObjects()[0]->isActive);
+    EXPECT_FALSE(utils::componentOf<experiment::Appearance>(*result, "Obj")->visible);
 }
 
 TEST(ParserSceneObjectTest, ObjectsPreserveInsertionOrder) {
@@ -100,10 +96,13 @@ TEST(ParserSceneObjectTest, ObjectsPreserveInsertionOrder) {
         obj->set_name(name);
     }
     auto result = utils::parseProtoScene(scene);
-    ASSERT_EQ(result->getObjects().size(), names.size());
-    for (size_t i = 0; i < names.size(); ++i) {
-        EXPECT_EQ(result->getObjects()[i]->name, names[i]);
+    ASSERT_EQ(utils::objectCount(*result), names.size());
+    auto [loaded] = result->fetch<ecs::Query<experiment::Name>>();
+    std::vector<std::string> order;
+    for (const auto& [entity, name] : loaded) {
+        order.push_back(name->value);
     }
+    EXPECT_EQ(order, names);
 }
 
 //  Grupa: Parser -- Transform
@@ -122,11 +121,11 @@ TEST(ParserTransformTest, TransformFieldsAreParsedCorrectly) {
     tra->set_rotation(kRotation);
 
     auto result = utils::parseProtoScene(scene);
-    ASSERT_EQ(result->getObjects().size(), 1U);
+    ASSERT_EQ(utils::objectCount(*result), 1U);
 
-    const auto& transform = result->getObjects()[0]->transform;
-    EXPECT_DOUBLE_EQ(transform.posX, kPosX);
-    EXPECT_DOUBLE_EQ(transform.posY, kPosY);
+    const auto& transform = *utils::componentOf<experiment::Transform>(*result, "Sprite");
+    EXPECT_DOUBLE_EQ(transform.x, kPosX);
+    EXPECT_DOUBLE_EQ(transform.y, kPosY);
     EXPECT_DOUBLE_EQ(transform.width, kWidth);
     EXPECT_DOUBLE_EQ(transform.height, kHeight);
     EXPECT_DOUBLE_EQ(transform.rotation, kRotation);
@@ -140,11 +139,11 @@ TEST(ParserTransformTest, DefaultTransformIsZeroWhenNotProvided) {
     obj->set_is_visible(true);
 
     auto result = utils::parseProtoScene(scene);
-    ASSERT_EQ(result->getObjects().size(), 1U);
+    ASSERT_EQ(utils::objectCount(*result), 1U);
 
-    const auto& transform = result->getObjects()[0]->transform;
-    EXPECT_DOUBLE_EQ(transform.posX, 0.0);
-    EXPECT_DOUBLE_EQ(transform.posY, 0.0);
+    const auto& transform = *utils::componentOf<experiment::Transform>(*result, "Bezpozycyjny");
+    EXPECT_DOUBLE_EQ(transform.x, 0.0);
+    EXPECT_DOUBLE_EQ(transform.y, 0.0);
     EXPECT_DOUBLE_EQ(transform.width, 0.0);
     EXPECT_DOUBLE_EQ(transform.height, 0.0);
     EXPECT_DOUBLE_EQ(transform.rotation, 0.0);
@@ -162,42 +161,81 @@ TEST(ParserTransformTest, NegativeTransformValuesAreAccepted) {
     tra->set_rotation(kNegRotation);
 
     auto        result    = utils::parseProtoScene(scene);
-    const auto& transform = result->getObjects()[0]->transform;
-    EXPECT_DOUBLE_EQ(transform.posX, kNegPosX);
-    EXPECT_DOUBLE_EQ(transform.posY, kNegPosY);
+    const auto& transform = *utils::componentOf<experiment::Transform>(*result, "Ujemny");
+    EXPECT_DOUBLE_EQ(transform.x, kNegPosX);
+    EXPECT_DOUBLE_EQ(transform.y, kNegPosY);
     EXPECT_DOUBLE_EQ(transform.rotation, kNegRotation);
 }
 
-//  Grupa: Parser -- komponenty (BlinkComponent)
-TEST(ParserComponentTest, ObjectWithNoComponentsHasEmptyComponentList) {
+//  Grupa: Parser -- komponenty
+TEST(ParserComponentTest, ObjectWithNoComponentsGetsNone) {
     NeuronIDE::Scene scene;
     scene.set_project_name("NoComp");
+    scene.add_scene_objects()->set_name("PustyObiekt");
+
+    auto result = utils::parseProtoScene(scene);
+
+    EXPECT_EQ(utils::componentOf<experiment::Blink>(*result, "PustyObiekt"), nullptr);
+    EXPECT_EQ(utils::componentOf<experiment::Sprite>(*result, "PustyObiekt"), nullptr);
+}
+
+TEST(ParserComponentTest, BlinkIsCreatedWithItsFrequency) {
+    auto scene =
+        utils::buildSimpleScene({.objectName = "Mrugacz", .blinkFrequency = kBlinkFreq2Hz});
+    auto result = utils::parseProtoScene(scene);
+
+    const auto* blink = utils::componentOf<experiment::Blink>(*result, "Mrugacz");
+    ASSERT_NE(blink, nullptr);
+    EXPECT_DOUBLE_EQ(blink->frequencyHz, kBlinkFreq2Hz);
+}
+
+TEST(ParserComponentTest, LifetimeIsCreatedWithItsDuration) {
+    NeuronIDE::Scene scene;
+    scene.set_project_name("Lifetime");
     auto* obj = scene.add_scene_objects();
-    obj->set_name("PustyObiekt");
+    obj->set_name("Cue");
+    obj->add_components()->mutable_lifetime()->set_duration_ms(200);
 
     auto result = utils::parseProtoScene(scene);
-    EXPECT_TRUE(result->getObjects()[0]->components.empty());
+
+    const auto* lifetime = utils::componentOf<experiment::Lifetime>(*result, "Cue");
+    ASSERT_NE(lifetime, nullptr);
+    EXPECT_EQ(lifetime->durationMs, 200U);
 }
 
-TEST(ParserComponentTest, BlinkComponentIsCreated) {
-    auto scene  = utils::buildSimpleScene({.projectName    = "P",
-                                           .objectName     = "Mrugacz",
-                                           .isVisible      = true,
-                                           .blinkFrequency = kBlinkFreq2Hz});
-    auto result = utils::parseProtoScene(scene);
-    ASSERT_EQ(result->getObjects().size(), 1U);
-    EXPECT_EQ(result->getObjects()[0]->components.size(), 1U);
-    EXPECT_NE(result->getObjects()[0]->components[0], nullptr);
+TEST(ParserComponentTest, LifetimeWithoutADurationThrows) {
+    NeuronIDE::Scene scene;
+    scene.set_project_name("Lifetime");
+    auto* obj = scene.add_scene_objects();
+    obj->set_name("Cue");
+    obj->add_components()->mutable_lifetime();
+
+    EXPECT_THROW(utils::parseProtoScene(scene), std::invalid_argument);
 }
 
-TEST(ParserComponentTest, BlinkComponentIsCorrectType) {
-    auto  scene  = utils::buildSimpleScene({.projectName    = "P",
-                                            .objectName     = "Blinker",
-                                            .isVisible      = true,
-                                            .blinkFrequency = kBlinkFreq3Hz});
-    auto  result = utils::parseProtoScene(scene);
-    auto* raw    = result->getObjects()[0]->components[0].get();
-    EXPECT_NE(dynamic_cast<BlinkComponent*>(raw), nullptr);
+TEST(ParserComponentTest, LifetimeDurationIsLimited) {
+    const auto parse = [](std::uint32_t duration) {
+        NeuronIDE::Scene scene;
+        scene.set_project_name("Lifetime");
+        auto* obj = scene.add_scene_objects();
+        obj->set_name("Cue");
+        obj->add_components()->mutable_lifetime()->set_duration_ms(duration);
+        return utils::parseProtoScene(scene);
+    };
+
+    EXPECT_NO_THROW(parse(1));
+    EXPECT_NO_THROW(parse(experiment::Lifetime::kMaxDurationMs));
+    EXPECT_THROW(parse(experiment::Lifetime::kMaxDurationMs + 1), std::invalid_argument);
+}
+
+TEST(ParserComponentTest, ScriptComponentIsRejected) {
+    NeuronIDE::Scene scene;
+    scene.set_project_name("Scripted");
+    auto* obj = scene.add_scene_objects();
+    obj->set_name("Trial");
+    obj->add_components()->mutable_script()->set_script_path("trial.py");
+
+    EXPECT_THROW(utils::parseProtoScene(scene), std::runtime_error);
 }
 
 TEST(ParserComponentTest, UnknownComponentTypeIsIgnored) {
@@ -205,11 +243,9 @@ TEST(ParserComponentTest, UnknownComponentTypeIsIgnored) {
     scene.set_project_name("UnknownComp");
     auto* obj = scene.add_scene_objects();
     obj->set_name("Obiekt");
-    obj->set_is_visible(true);
     obj->add_components();  // pusty Component, brak oneof
 
-    auto result = utils::parseProtoScene(scene);
-    EXPECT_TRUE(result->getObjects()[0]->components.empty());
+    EXPECT_NO_THROW(utils::parseProtoScene(scene));
 }
 
 TEST(ParserComponentTest, DuplicateComponentTypeThrows) {
@@ -238,10 +274,9 @@ TEST(ParserComponentTest, MultipleObjectsEachHaveTheirOwnComponents) {
         obj->add_components()->mutable_blinker()->set_blink_frequency_hz(
             static_cast<double>(i + 1));
     }
-    auto result = utils::parseProtoScene(scene);
-    for (const auto& obj : result->getObjects()) {
-        EXPECT_EQ(obj->components.size(), 1U);
-    }
+    auto result   = utils::parseProtoScene(scene);
+    auto [blinks] = result->fetch<ecs::Query<experiment::Blink>>();
+    EXPECT_EQ(blinks.size(), 3U);
 }
 
 //  Grupa: Parser -- scenariusze brzegowe
@@ -265,15 +300,15 @@ TEST(ParserEdgeCaseTest, LargeNumberOfObjectsIsHandled) {
         obj->add_components()->mutable_blinker()->set_blink_frequency_hz(static_cast<double>(i));
     }
     auto result = utils::parseProtoScene(scene);
-    EXPECT_EQ(static_cast<int>(result->getObjects().size()), kLargeObjectCount);
+    EXPECT_EQ(static_cast<int>(utils::objectCount(*result)), kLargeObjectCount);
 }
 
 TEST(ParserEdgeCaseTest, BlinkFrequencyZeroIsValid) {
     auto scene = utils::buildSimpleScene(
         {.projectName = "P", .objectName = "ZeroHz", .isVisible = true, .blinkFrequency = 0.0});
     auto result = utils::parseProtoScene(scene);
-    ASSERT_EQ(result->getObjects().size(), 1U);
-    EXPECT_EQ(result->getObjects()[0]->components.size(), 1U);
+    ASSERT_EQ(utils::objectCount(*result), 1U);
+    EXPECT_NE(utils::componentOf<experiment::Blink>(*result, "ZeroHz"), nullptr);
 }
 
 TEST(ParserEdgeCaseTest, ParserReturnsDifferentObjectEachCall) {

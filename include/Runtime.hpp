@@ -12,16 +12,17 @@
 #include <string>
 #include <thread>
 
+namespace ecs {
 class Scene;
+}
 class LSLReader;
 class DataWriter;
 class Renderer;
 struct EEGData;
 struct Marker;
 
-// Tag matches the other forward declarations in include/ (Scene, SceneObject,
-// Component). SDL declares it as a struct, so all four are technically
-// mismatched; changing one alone trips -Wmismatched-tags.
+// Tag matches the other forward declarations in include/. SDL declares it as a struct, so they are
+// all technically mismatched; changing one alone trips -Wmismatched-tags.
 class SDL_Renderer;
 
 struct RuntimePaths {
@@ -96,11 +97,12 @@ class Runtime {
         SdlSession& operator=(SdlSession&&)      = delete;
     };
 
-    bool                      awaitAcquisition();
-    void                      startRecording();
-    void                      shutdown();
-    [[noreturn]] void         throwAcquisitionFailure(const std::string& phase) const;
-    [[nodiscard]] std::string makeOutputPath() const;
+    bool                             awaitAcquisition();
+    void                             startRecording();
+    void                             shutdown();
+    [[noreturn]] void                throwAcquisitionFailure(const std::string& phase) const;
+    [[nodiscard]] std::string        makeOutputPath() const;
+    [[nodiscard]] const std::string& experimentName() const;
 
     RuntimePaths              paths;
     DeviceConfig              config;
@@ -115,11 +117,10 @@ class Runtime {
 
     std::shared_ptr<SDL_Renderer> sdlRenderer;
 
-    // Declared before scene: scripts run while it is parsed, and their Python objects must go
-    // before the interpreter does.
+    // Declared before scene, so Python objects held by the scene go before the interpreter does.
     PythonInterpreter python;
 
-    std::shared_ptr<Scene>                                scene;
+    std::shared_ptr<ecs::Scene>                           scene;
     std::shared_ptr<moodycamel::ConcurrentQueue<EEGData>> eegQueue;
     std::shared_ptr<moodycamel::ConcurrentQueue<Marker>>  markerQueue;
 

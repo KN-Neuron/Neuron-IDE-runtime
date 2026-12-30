@@ -15,6 +15,7 @@
 #include "experiment/components/Sprite.hpp"
 #include "experiment/components/Text.hpp"
 #include "experiment/components/Transform.hpp"
+#include "experiment/resources/ExperimentInfo.hpp"
 #include "experiment/resources/FrameMarkers.hpp"
 #include "experiment/resources/RenderContext.hpp"
 #include "experiment/resources/Time.hpp"

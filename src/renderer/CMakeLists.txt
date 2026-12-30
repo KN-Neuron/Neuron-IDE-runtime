@@ -8,7 +8,7 @@ target_include_directories(renderer PUBLIC
 )
 
 target_link_libraries(renderer PUBLIC
-    scene 
+    experiment
     lsl 
     concurrentqueue 
     ${SDL2_LIBRARIES}

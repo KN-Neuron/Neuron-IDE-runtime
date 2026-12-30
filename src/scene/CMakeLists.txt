@@ -14,32 +14,18 @@ add_library(default_font STATIC ${DEFAULT_FONT_SOURCE})
 set_target_properties(default_font PROPERTIES CXX_CLANG_TIDY "")
 
 add_library(scene OBJECT
-    SceneObject.cpp
-    Scene.cpp
     Bitmap.cpp
     Font.cpp
     Image.cpp
-    ImageLibrary.cpp
-    components/ComponentRegistry.cpp
-    components/BlinkComponent.cpp
-    components/MarkerEmitterComponent.cpp
-    components/SpriteRenderer.cpp
-    components/TextRenderer.cpp
-    components/ScriptComponent.cpp
-    components/LifetimeComponent.cpp
 )
 target_include_directories(scene PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include
     ${SDL2_INCLUDE_DIRS}
 )
 target_link_libraries(scene PUBLIC
-    neuronide_proto
     ${SDL2_LIBRARIES}
     SDL2_image::SDL2_image
     SDL2_ttf::SDL2_ttf
 )
 
-target_link_libraries(scene PRIVATE logging default_font pybind11::embed)
-# pybind11 declares its namespace hidden, and GCC warns about any type of default visibility that
-# holds a py::object (ScriptComponent's state). Nothing here is exported from a shared library.
-set_target_properties(scene PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+target_link_libraries(scene PRIVATE logging default_font)

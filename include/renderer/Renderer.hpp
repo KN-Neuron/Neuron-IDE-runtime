@@ -7,13 +7,15 @@
 #include <memory>
 #include <thread>
 
+namespace ecs {
 class Scene;
+}
 struct Marker;
 
 class Renderer {
    public:
     Renderer() = delete;
-    Renderer(const std::shared_ptr<Scene>& scene, std::shared_ptr<SDL_Renderer> sdlRenderer,
+    Renderer(const std::shared_ptr<ecs::Scene>& scene, std::shared_ptr<SDL_Renderer> sdlRenderer,
              std::shared_ptr<moodycamel::ConcurrentQueue<Marker>> markerQueue);
     ~Renderer() = default;
 
@@ -36,7 +38,7 @@ class Renderer {
     };
     std::unique_ptr<SDL_Window, SDLWindowDeleter>        window;
     std::shared_ptr<SDL_Renderer>                        sdlRenderer;
-    std::weak_ptr<Scene>                                 currentScene;
+    std::weak_ptr<ecs::Scene>                            currentScene;
     std::shared_ptr<moodycamel::ConcurrentQueue<Marker>> markerQueue;
     std::jthread                                         renderThread;
 };

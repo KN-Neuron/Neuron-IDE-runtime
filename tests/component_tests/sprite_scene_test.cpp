@@ -7,9 +7,7 @@
 
 #include "neuronide.pb.h"
 #include "parser/Parser.hpp"
-#include "scene/Scene.hpp"
-#include "scene/SceneObject.hpp"
-#include "scene/components/SpriteRenderer.hpp"
+#include "utils/ParserTestUtils.hpp"
 #include "utils/SdlTestUtils.hpp"
 #include "utils/TempDir.hpp"
 
@@ -51,7 +49,7 @@ class SpriteSceneTest : public ::testing::Test {
         ASSERT_TRUE(scene.SerializeToOstream(&out));
     }
 
-    std::shared_ptr<Scene> parseExperiment() const {
+    std::shared_ptr<ecs::Scene> parseExperiment() const {
         return Parser::parse(experimentPath().string());
     }
 
@@ -59,10 +57,12 @@ class SpriteSceneTest : public ::testing::Test {
     utils::TempDir tempDir;
 };
 
-bool hasSprite(const Scene& scene) {
-    const auto& components = scene.getObjects().at(0)->components;
-    return components.size() == 1 &&
-           dynamic_cast<SpriteRenderer*>(components.front().get()) != nullptr;
+bool hasSprite(ecs::Scene& scene) {
+    return utils::componentOf<experiment::Sprite>(scene, "Stimulus1") != nullptr;
+}
+
+const Image* imageOf(ecs::Scene& scene, const std::string& object) {
+    return utils::componentOf<experiment::Sprite>(scene, object)->image.get();
 }
 }  // namespace
 
@@ -104,7 +104,7 @@ TEST_F(SpriteSceneTest, EmptyImagePathGivesASpriteWithoutImage) {
 
     const auto scene = parseExperiment();
     EXPECT_TRUE(hasSprite(*scene));
-    EXPECT_EQ(scene->images().size(), 0U);
+    EXPECT_EQ(imageOf(*scene, "Stimulus1"), nullptr);
 }
 
 TEST_F(SpriteSceneTest, ObjectsShowingTheSameFileShareOneImage) {
@@ -115,7 +115,8 @@ TEST_F(SpriteSceneTest, ObjectsShowingTheSameFileShareOneImage) {
     addSprite(proto, "./face.png");
     writeExperiment(proto);
 
-    EXPECT_EQ(parseExperiment()->images().size(), 1U);
+    const auto scene = parseExperiment();
+    EXPECT_EQ(imageOf(*scene, "Stimulus1"), imageOf(*scene, "Stimulus2"));
 }
 
 // Proto strings are UTF-8, and stimulus names need not be ASCII.
@@ -127,7 +128,7 @@ TEST_F(SpriteSceneTest, LoadsImageWithNonAsciiPath) {
 
     const auto scene = parseExperiment();
     EXPECT_TRUE(hasSprite(*scene));
-    EXPECT_EQ(scene->images().size(), 1U);
+    EXPECT_NE(imageOf(*scene, "Stimulus1"), nullptr);
 }
 
 TEST_F(SpriteSceneTest, SpriteOnObjectWithoutTransformFailsTheParse) {

@@ -8,94 +8,58 @@
 #include <thread>
 #include <vector>
 
-#include "data_structures/Context.hpp"
 #include "data_structures/Marker.hpp"
+#include "experiment/Experiment.hpp"
 #include "renderer/Renderer.hpp"
-#include "scene/Scene.hpp"
-#include "scene/SceneObject.hpp"
-#include "scene/components/Component.hpp"
 #include "utils/SdlTestUtils.hpp"
+#include "utils/TempDir.hpp"
 
 namespace {
 constexpr int  kCanvasSize     = 10;
 constexpr auto kRenderSpinWait = std::chrono::milliseconds(30);
 
-class CustomComponent : public Component {
-   public:
-    CustomComponent(const std::shared_ptr<SceneObject>& owner,
-                    std::shared_ptr<std::atomic<int>>   updates,
-                    std::shared_ptr<std::atomic<int>>   renders,
-                    std::shared_ptr<std::stop_source>   stopSource)
-        : Component(owner),
-          updates(std::move(updates)),
-          renders(std::move(renders)),
-          stopSource(std::move(stopSource)) {}
+std::shared_ptr<ecs::Scene> makeScene() {
+    auto scene = std::make_shared<ecs::Scene>();
+    experiment::setUpScene(*scene);
+    return scene;
+}
 
-    void update(const Context& context) override {
-        (void)context;
-        (*updates)++;
-
-        stopSource->request_stop();
-    }
-
-    void render(SDL_Renderer* renderer) override {
-        (void)renderer;
-        (*renders)++;
-    }
-
-   private:
-    std::shared_ptr<std::atomic<int>> updates;
-    std::shared_ptr<std::atomic<int>> renders;
-    std::shared_ptr<std::stop_source> stopSource;
+struct Frames {
+    std::atomic<int> updates = 0;
+    std::atomic<int> renders = 0;
 };
 
-class MarkerComponent : public Component {
-   public:
-    MarkerComponent(const std::shared_ptr<SceneObject>& owner,
-                    std::shared_ptr<std::stop_source>   stopSource)
-        : Component(owner), stopSource(std::move(stopSource)) {}
+// Counts the frames and stops the loop after the first update.
+std::shared_ptr<Frames> countFrames(ecs::Scene& scene, std::stop_source& stopSource) {
+    auto frames = std::make_shared<Frames>();
+    scene.addSystem(ecs::SystemPhase::Update, 0, [frames, &stopSource] {
+        frames->updates++;
+        stopSource.request_stop();
+    });
+    scene.addSystem(ecs::SystemPhase::Render, 0, [frames] { frames->renders++; });
+    return frames;
+}
 
-    void update(const Context& context) override {
-        if (context.markers != nullptr) {
-            context.markers->push_back("test_marker");
-        }
-        stopSource->request_stop();
-    }
+// Emits a marker in the update and stops the loop.
+void emitMarker(ecs::Scene& scene, std::stop_source& stopSource) {
+    scene.addSystem(ecs::SystemPhase::Update, 0, [&scene, &stopSource] {
+        scene.resources().get<experiment::FrameMarkers>().pending.emplace_back("test_marker");
+        stopSource.request_stop();
+    });
+}
 
-    void render(SDL_Renderer* renderer) override { (void)renderer; }
-
-   private:
-    std::shared_ptr<std::stop_source> stopSource;
-};
-
-// Fails to draw, like a sprite whose texture SDL cannot copy.
-class FailingDrawComponent : public Component {
-   public:
-    explicit FailingDrawComponent(const std::shared_ptr<SceneObject>& owner) : Component(owner) {}
-
-    void update(const Context& context) override { (void)context; }
-    void render(SDL_Renderer* renderer) override {
-        (void)renderer;
-        throw std::runtime_error("cannot draw");
-    }
-};
-
-// Records every render target it is handed.
-class RenderTargetSpy : public Component {
-   public:
-    RenderTargetSpy(const std::shared_ptr<SceneObject>&       owner,
-                    std::vector<std::weak_ptr<SDL_Renderer>>* received)
-        : Component(owner), received(received) {}
-
-    void onRenderTargetReady(const std::shared_ptr<SDL_Renderer>& target) override {
-        received->push_back(target);
-    }
-    void update(const Context& context) override { (void)context; }
-    void render(SDL_Renderer* renderer) override { (void)renderer; }
-
-   private:
-    std::vector<std::weak_ptr<SDL_Renderer>>* received;
-};
+// The sprite's image, to see where it has been uploaded to.
+ecs::Handle<Image> addImage(ecs::Scene& scene, const utils::TempDir& dir) {
+    utils::writeTwoPixelPng(dir.path() / "image.png", {255, 0, 0, 255}, {255, 0, 0, 255});
+    experiment::Transform transform;
+    transform.width   = 1.0;
+    transform.height  = 1.0;
+    const auto entity = experiment::createObject(scene, "image", true, transform);
+    auto [images]     = scene.fetch<ecs::AssetStore<Image>>();
+    scene.addComponent<experiment::Sprite>(entity,
+                                           {.image = images.load(dir.path() / "image.png")});
+    return scene.components().get<experiment::Sprite>(entity)->image;
+}
 
 class RendererTest : public ::testing::Test {
    protected:
@@ -108,110 +72,82 @@ class RendererTest : public ::testing::Test {
 };
 }  // namespace
 
-TEST_F(RendererTest, RenderLoop_WhenComponentAdded_CallsUpdateExactlyOnceBeforeStop) {
-    auto scene = std::make_shared<Scene>();
-    auto obj   = std::make_shared<SceneObject>("obj");
+TEST_F(RendererTest, RenderLoop_RunsUpdateAndRenderExactlyOnceBeforeStop) {
+    const auto       scene = makeScene();
+    std::stop_source stopSource;
+    const auto       frames = countFrames(*scene, stopSource);
 
-    auto updates     = std::make_shared<std::atomic<int>>(0);
-    auto renders     = std::make_shared<std::atomic<int>>(0);
-    auto stop_source = std::make_shared<std::stop_source>();
+    Renderer renderer(scene, makeSoftwareRenderer(),
+                      std::make_shared<moodycamel::ConcurrentQueue<Marker>>());
+    renderer.render(stopSource.get_token());
 
-    obj->addComponent(std::make_unique<CustomComponent>(obj, updates, renders, stop_source));
-    scene->addObject(obj);
-
-    auto markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
-
-    Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
-    renderer.render(stop_source->get_token());
-
-    EXPECT_EQ(*updates, 1);
-    EXPECT_EQ(*renders, 1);
+    EXPECT_EQ(frames->updates, 1);
+    EXPECT_EQ(frames->renders, 1);
 }
 
-TEST_F(RendererTest, Constructor_HandsRenderTargetToComponentsBeforeFirstFrame) {
-    auto                                     scene = std::make_shared<Scene>();
-    auto                                     obj   = std::make_shared<SceneObject>("obj");
-    std::vector<std::weak_ptr<SDL_Renderer>> received;
+TEST_F(RendererTest, Constructor_UploadsAssetsBeforeTheFirstFrame) {
+    const utils::TempDir dir;
+    const auto           scene  = makeScene();
+    const auto           image  = addImage(*scene, dir);
+    const auto           target = makeSoftwareRenderer();
 
-    obj->addComponent(std::make_unique<RenderTargetSpy>(obj, &received));
-    scene->addObject(obj);
-
-    const auto     target = makeSoftwareRenderer();
     const Renderer renderer(scene, target, std::make_shared<moodycamel::ConcurrentQueue<Marker>>());
 
-    ASSERT_EQ(received.size(), 1U);
-    EXPECT_EQ(received.front().lock(), target);
+    EXPECT_NE(image->texture(), nullptr);
+    EXPECT_EQ(scene->resources().get<experiment::RenderContext>().target, target);
 }
 
-TEST_F(RendererTest, PollEvents_OnDeviceReset_HandsRenderTargetToComponentsAgain) {
-    auto                                     scene = std::make_shared<Scene>();
-    auto                                     obj   = std::make_shared<SceneObject>("obj");
-    std::vector<std::weak_ptr<SDL_Renderer>> received;
-
-    obj->addComponent(std::make_unique<RenderTargetSpy>(obj, &received));
-    scene->addObject(obj);
-
-    const auto target = makeSoftwareRenderer();
-    Renderer   renderer(scene, target, std::make_shared<moodycamel::ConcurrentQueue<Marker>>());
+TEST_F(RendererTest, PollEvents_OnDeviceReset_UploadsTheAssetsAgain) {
+    const utils::TempDir dir;
+    const auto           scene = makeScene();
+    const auto           image = addImage(*scene, dir);
+    Renderer             renderer(scene, makeSoftwareRenderer(),
+                                  std::make_shared<moodycamel::ConcurrentQueue<Marker>>());
+    const SDL_Texture*   before = image->texture();
 
     SDL_Event reset{};
     reset.type = SDL_RENDER_DEVICE_RESET;
     ASSERT_EQ(SDL_PushEvent(&reset), 1);
 
     EXPECT_FALSE(renderer.pollEvents());
-    ASSERT_EQ(received.size(), 2U);
-    EXPECT_EQ(received.back().lock(), target);
+    EXPECT_NE(image->texture(), nullptr);
+    EXPECT_NE(image->texture(), before);
 }
 
 TEST_F(RendererTest, RenderLoop_WhenDrawingFails_ThrowsWithoutQueueingTheFrameMarkers) {
-    auto scene       = std::make_shared<Scene>();
-    auto obj         = std::make_shared<SceneObject>("obj");
-    auto stop_source = std::make_shared<std::stop_source>();
-
-    obj->addComponent(std::make_unique<MarkerComponent>(obj, stop_source));
-    obj->addComponent(std::make_unique<FailingDrawComponent>(obj));
-    scene->addObject(obj);
+    const auto       scene = makeScene();
+    std::stop_source stopSource;
+    emitMarker(*scene, stopSource);
+    scene->addSystem(ecs::SystemPhase::Render, 0, [] { throw std::runtime_error("cannot draw"); });
 
     auto     markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
     Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
 
-    EXPECT_THROW(renderer.render(stop_source->get_token()), std::runtime_error);
+    EXPECT_THROW(renderer.render(stopSource.get_token()), std::runtime_error);
 
     Marker marker;
     EXPECT_FALSE(markerQueue->try_dequeue(marker));
 }
 
-TEST_F(RendererTest, RenderLoop_QueuesMarkersFromComponents) {
-    auto scene       = std::make_shared<Scene>();
-    auto obj         = std::make_shared<SceneObject>("obj");
-    auto stop_source = std::make_shared<std::stop_source>();
+TEST_F(RendererTest, RenderLoop_QueuesTheFrameMarkers) {
+    const auto       scene = makeScene();
+    std::stop_source stopSource;
+    emitMarker(*scene, stopSource);
 
-    obj->addComponent(std::make_unique<MarkerComponent>(obj, stop_source));
-    scene->addObject(obj);
-
-    auto markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
-
+    auto     markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
     Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
-    renderer.render(stop_source->get_token());
+    renderer.render(stopSource.get_token());
 
     Marker marker;
-    bool   dequeued = markerQueue->try_dequeue(marker);
-    EXPECT_TRUE(dequeued);
-    if (dequeued) {
-        EXPECT_EQ(marker.eventName, "test_marker");
-        EXPECT_FALSE(markerQueue->try_dequeue(marker));
-    }
+    ASSERT_TRUE(markerQueue->try_dequeue(marker));
+    EXPECT_EQ(marker.eventName, "test_marker");
+    EXPECT_FALSE(markerQueue->try_dequeue(marker));
 }
 
 TEST_F(RendererTest, RenderLoop_OnQuitEvent_ReturnsBeforeUpdating) {
-    auto scene       = std::make_shared<Scene>();
-    auto obj         = std::make_shared<SceneObject>("obj");
-    auto updates     = std::make_shared<std::atomic<int>>(0);
-    auto renders     = std::make_shared<std::atomic<int>>(0);
-    auto stop_source = std::make_shared<std::stop_source>();
-
-    obj->addComponent(std::make_unique<CustomComponent>(obj, updates, renders, stop_source));
-    scene->addObject(obj);
+    const auto       scene = makeScene();
+    std::stop_source stopSource;
+    const auto       frames = countFrames(*scene, stopSource);
 
     auto markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
 
@@ -220,21 +156,16 @@ TEST_F(RendererTest, RenderLoop_OnQuitEvent_ReturnsBeforeUpdating) {
     ASSERT_EQ(SDL_PushEvent(&quit), 1);
 
     Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
-    renderer.render(stop_source->get_token());
+    renderer.render(stopSource.get_token());
 
-    EXPECT_EQ(*updates, 0);
-    EXPECT_EQ(*renders, 0);
+    EXPECT_EQ(frames->updates, 0);
+    EXPECT_EQ(frames->renders, 0);
 }
 
 TEST_F(RendererTest, RenderLoop_OnNonQuitEvent_ContinuesUpdating) {
-    auto scene       = std::make_shared<Scene>();
-    auto obj         = std::make_shared<SceneObject>("obj");
-    auto updates     = std::make_shared<std::atomic<int>>(0);
-    auto renders     = std::make_shared<std::atomic<int>>(0);
-    auto stop_source = std::make_shared<std::stop_source>();
-
-    obj->addComponent(std::make_unique<CustomComponent>(obj, updates, renders, stop_source));
-    scene->addObject(obj);
+    const auto       scene = makeScene();
+    std::stop_source stopSource;
+    const auto       frames = countFrames(*scene, stopSource);
 
     auto markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
 
@@ -243,14 +174,14 @@ TEST_F(RendererTest, RenderLoop_OnNonQuitEvent_ContinuesUpdating) {
     ASSERT_EQ(SDL_PushEvent(&userEvent), 1);
 
     Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
-    renderer.render(stop_source->get_token());
+    renderer.render(stopSource.get_token());
 
-    EXPECT_EQ(*updates, 1);
-    EXPECT_EQ(*renders, 1);
+    EXPECT_EQ(frames->updates, 1);
+    EXPECT_EQ(frames->renders, 1);
 }
 
 TEST_F(RendererTest, RenderLoop_WhenSceneExpired_KeepsRunningWithoutCrashing) {
-    auto     scene       = std::make_shared<Scene>();
+    auto     scene       = makeScene();
     auto     markerQueue = std::make_shared<moodycamel::ConcurrentQueue<Marker>>();
     Renderer renderer(scene, makeSoftwareRenderer(), markerQueue);
 

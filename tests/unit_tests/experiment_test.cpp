@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -199,6 +200,91 @@ TEST_F(ExperimentTest, RejectsBindingsToUnknownTargets) {
 
         EXPECT_THROW(experiment::connectMarkers(other), std::runtime_error) << object << event;
     }
+}
+
+}  // namespace
+
+namespace {
+
+TEST_F(ExperimentTest, StretchesAndRotatesAnImage) {
+    utils::writeTwoPixelPng(tempDir.path() / "halves.png", kRed, kBlue);
+    Transform wide;
+    wide.x            = 10.0;
+    wide.y            = 18.0;
+    wide.width        = 20.0;
+    wide.height       = 4.0;
+    const auto entity = experiment::createObject(scene, "halves", true, wide);
+    addImage(entity, "halves.png");
+    upload();
+
+    frame();
+    EXPECT_EQ(utils::readPixel(target.get(), 12, 19), kRed);
+    EXPECT_EQ(utils::readPixel(target.get(), 27, 19), kBlue);
+
+    scene.components().get<Transform>(entity)->rotation = 90.0;
+    frame();
+    EXPECT_EQ(utils::readPixel(target.get(), 20, 12), kRed);
+    EXPECT_EQ(utils::readPixel(target.get(), 20, 27), kBlue);
+}
+
+TEST_F(ExperimentTest, ASpriteWithoutImageNeedsNoTransformAndDrawsNothing) {
+    scene.addComponent<experiment::Sprite>(experiment::createObject(scene, "empty", true));
+    upload();
+
+    frame();
+
+    EXPECT_EQ(centre(), kBackground);
+}
+
+TEST_F(ExperimentTest, ThrowsWhenASpriteCannotBeDrawn) {
+    sprite("square", "red.png");
+    upload();
+    scene.resources().get<experiment::RenderContext>().target =
+        utils::makeSoftwareTarget(kCanvasSize, kCanvasSize);
+
+    EXPECT_THROW(scene.runPhase(ecs::SystemPhase::Render), std::runtime_error);
+}
+
+TEST_F(ExperimentTest, BlinkStaysLitForAFrequencyThatIsNotPositiveAndFinite) {
+    const auto entity = experiment::createObject(scene, "square", true);
+    scene.addComponent<experiment::Blink>(entity, {.frequencyHz = 1.0});
+    auto* blink = scene.components().get<experiment::Blink>(entity);
+
+    for (const double frequency : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::quiet_NaN()}) {
+        blink->frequencyHz = frequency;
+        frame(0.75);
+        EXPECT_TRUE(appearance(entity).lit) << frequency;
+    }
+}
+
+TEST_F(ExperimentTest, BlinkRestartsLitWhenShownAgain) {
+    const auto entity = experiment::createObject(scene, "square", true);
+    scene.addComponent<experiment::Blink>(entity, {.frequencyHz = 1.0});
+    frame(0.75);
+    EXPECT_FALSE(appearance(entity).lit);
+
+    appearance(entity).visible = false;
+    frame(0.1);
+    appearance(entity).visible = true;
+    frame(0.25);
+
+    EXPECT_TRUE(appearance(entity).lit);
+}
+
+TEST_F(ExperimentTest, LifetimeCountdownIsDroppedWhenSomethingElseHidesTheObject) {
+    const auto entity = experiment::createObject(scene, "cue", true);
+    scene.addComponent<experiment::Lifetime>(entity, {.durationMs = 200});
+    emitOn("cue", "expire", "expired");
+    experiment::connectMarkers(scene);
+    frame(0.15);
+
+    appearance(entity).visible = false;
+    EXPECT_TRUE(frame(0.15).empty());
+    appearance(entity).visible = true;
+
+    EXPECT_TRUE(frame(0.15).empty());
+    EXPECT_TRUE(appearance(entity).visible);
 }
 
 }  // namespace

@@ -8,9 +8,7 @@
 
 #include "neuronide.pb.h"
 #include "parser/Parser.hpp"
-#include "scene/Scene.hpp"
-#include "scene/SceneObject.hpp"
-#include "scene/components/TextRenderer.hpp"
+#include "utils/ParserTestUtils.hpp"
 #include "utils/SdlTestUtils.hpp"
 #include "utils/TempDir.hpp"
 
@@ -57,7 +55,7 @@ class TextSceneTest : public ::testing::Test {
         ASSERT_TRUE(scene.SerializeToOstream(&out));
     }
 
-    std::shared_ptr<Scene> parseExperiment() const {
+    std::shared_ptr<ecs::Scene> parseExperiment() const {
         return Parser::parse(experimentPath().string());
     }
 
@@ -65,10 +63,8 @@ class TextSceneTest : public ::testing::Test {
     utils::TempDir tempDir;
 };
 
-bool hasText(const Scene& scene) {
-    const auto& components = scene.getObjects().at(0)->components;
-    return components.size() == 1 &&
-           dynamic_cast<TextRenderer*>(components.front().get()) != nullptr;
+bool hasText(ecs::Scene& scene) {
+    return utils::componentOf<experiment::Text>(scene, "Label") != nullptr;
 }
 }  // namespace
 
@@ -80,8 +76,9 @@ TEST_F(TextSceneTest, EmptyFontPathDrawsInTheBuiltInFont) {
 
     const auto target = utils::makeSoftwareTarget(kCanvasSize, kCanvasSize);
     utils::clear(target.get(), kBackground);
-    scene->onRenderTargetReady(target);
-    scene->render(target.get());
+    scene->resources().get<experiment::RenderContext>().target = target;
+    experiment::uploadAssets(*scene);
+    scene->runPhase(ecs::SystemPhase::Render);
 
     EXPECT_EQ(utils::readPixel(target.get(), kBoxCentre, kBoxCentre), kWhite);
 }

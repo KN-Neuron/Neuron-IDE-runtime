@@ -16,11 +16,11 @@ add_subdirectory(datawriter)
 add_subdirectory(ecs)
 add_subdirectory(experiment)
 
-add_library(runtime_core_archive STATIC
+add_library(runtime_core STATIC
     Runtime.cpp
 )
-target_include_directories(runtime_core_archive PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-target_link_libraries(runtime_core_archive PUBLIC
+target_include_directories(runtime_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(runtime_core PUBLIC
     logging
     scripting
     scene
@@ -32,12 +32,6 @@ target_link_libraries(runtime_core_archive PUBLIC
     ecs
     experiment
 )
-
-# Components register themselves from static initializers (REGISTER_COMPONENT) in object files
-# nothing else references. A plain static link drops those objects, and the parser then skips
-# every component of that type without a word. Link `runtime_core`, never the archive itself.
-add_library(runtime_core INTERFACE)
-target_link_libraries(runtime_core INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,runtime_core_archive>")
 
 add_executable(NeuronIDE main.cpp)
 target_link_libraries(NeuronIDE PRIVATE runtime_core)
