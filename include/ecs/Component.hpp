@@ -20,9 +20,17 @@ struct ComponentKeyHash {
     std::size_t operator()(const ComponentKey& key) const;
 };
 
+// The components a component needs on its entity: see Component::Requires.
+template <typename... Ts>
+struct Requirements {};
+
 // Base class of every component.
 class Component {
    public:
+    // A component type hides this to name other components, as in
+    // `using Requires = ecs::Requirements<Transform, Visibility>;`.
+    using Requires = Requirements<>;
+
     // Runs once per scene for each ComponentKey, before its first component is added. A
     // component type hides it with its own, static or not, to set up what it needs.
     static void initialize(Scene& /*scene*/) {}

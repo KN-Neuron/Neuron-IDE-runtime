@@ -2,6 +2,7 @@
 #ifndef SCENE_H
 #define SCENE_H
 
+#include <concepts>
 #include <stdexcept>
 #include <tuple>
 #include <typeindex>
@@ -36,15 +37,14 @@ class Scene {
         return entity;
     }
 
-    // Adds a component, replacing existing components of its type.
+    // Adds a component, replacing existing components of its type. The components it
+    // Requires are added first.
     template <ComponentType T>
     T& addComponent(Entity entity, T component = {}) {
         if (!entityMap.is_valid(entity)) {
             throw std::invalid_argument("component added to an unknown entity");
         }
-        const ComponentKey key = componentKey(component);
-        if (initializedKeys.insert(key).second) component.initialize(*this);
-        return componentStorage.insert(key, entity, std::move(component));
+        return attach(entity, std::move(component));
     }
 
     template <typename First, typename... Rest>
@@ -72,6 +72,37 @@ class Scene {
     void runPhase(SystemPhase phase);
 
    private:
+    // `Dependents` are the components whose requirements led to this one. They are about to
+    // be added, so a requirement cycle stops there.
+    template <typename... Dependents, typename T>
+    T& attach(Entity entity, T component) {
+        addRequirements<Dependents..., T>(entity, typename T::Requires{});
+        const ComponentKey key = componentKey(component);
+        // Marked before the call, so initialize() may itself add such a component.
+        if (initializedKeys.insert(key).second) {
+            component.initialize(*this);
+        }
+        return componentStorage.insert(key, entity, std::move(component));
+    }
+
+    template <typename... Dependents, typename... Required>
+    void addRequirements([[maybe_unused]] Entity entity, Requirements<Required...> /*list*/) {
+        (addRequirement<Required, Dependents...>(entity), ...);
+    }
+
+    template <typename Required, typename... Dependents>
+    void addRequirement(Entity entity) {
+        static_assert(ComponentType<Required>, "only components can be required");
+        static_assert(std::default_initializable<Required>,
+                      "a required component needs a constructor with no parameters");
+        if constexpr (!(std::same_as<Required, Dependents> || ...)) {
+            Required required{};
+            if (!componentStorage.getByKey<Required>(entity, componentKey(required))) {
+                attach<Dependents...>(entity, std::move(required));
+            }
+        }
+    }
+
     template <typename T>
     void registerEvent() {
         if (!registeredEvents.insert(typeid(T)).second) {
