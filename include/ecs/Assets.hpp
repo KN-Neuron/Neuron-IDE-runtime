@@ -50,10 +50,18 @@ class AssetStore {
         const Key resolved = resolve(key);
         auto      found    = assets.find(resolved);
         if (found == assets.end()) {
-            auto asset = std::make_shared<const T>(AssetLoader<T>::load(resolved));
+            auto asset = std::make_shared<T>(AssetLoader<T>::load(resolved));
             found      = assets.emplace(resolved, std::move(asset)).first;
         }
         return found->second;
+    }
+
+    // For work that changes loaded assets in place, such as uploading images to the GPU.
+    template <typename F>
+    void forEach(F function) {
+        for (auto& [key, asset] : assets) {
+            function(*asset);
+        }
     }
 
    private:
@@ -65,7 +73,7 @@ class AssetStore {
         }
     }
 
-    std::map<Key, Handle<T>> assets;
+    std::map<Key, std::shared_ptr<T>> assets;
 };
 
 // The store is created on first use, so it needs no registration.

@@ -12,7 +12,7 @@ class Scene;
 
 using System = std::function<void(Scene&)>;
 
-enum class SystemPhase { PreUpdate, Update, Render };
+enum class SystemPhase { PreUpdate, Update, PostUpdate, Render };
 
 // Keeps systems ordered by phase and priority.
 class SystemScheduler {

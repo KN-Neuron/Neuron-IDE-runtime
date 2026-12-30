@@ -133,3 +133,16 @@ TEST_F(EcsAssetTest, SystemsShareTheStore) {
 }
 
 }  // namespace
+
+namespace {
+
+TEST_F(EcsAssetTest, ForEachChangesAssetsSeenThroughHandles) {
+    auto [texts]      = scene.fetch<ecs::AssetStore<Text>>();
+    const auto handle = texts.load("a");
+
+    texts.forEach([](Text& text) { text.content += "!"; });
+
+    EXPECT_EQ(handle->content, "a!");
+}
+
+}  // namespace
