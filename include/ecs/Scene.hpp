@@ -1,0 +1,87 @@
+
+#ifndef SCENE_H
+#define SCENE_H
+
+#include <stdexcept>
+#include <tuple>
+#include <unordered_set>
+#include <utility>
+
+#include "Common.hpp"
+#include "ComponentStorage.hpp"
+#include "ResourceStorage.hpp"
+#include "SlotMap.hpp"
+#include "SystemScheduler.hpp"
+#include "ViewParam.hpp"
+
+namespace ecs {
+
+class Scene {
+   public:
+    Scene();
+
+    Scene(const Scene&)            = delete;
+    Scene& operator=(const Scene&) = delete;
+
+    Entity createEntity();
+
+    // Creates an entity that already has the given components.
+    template <ComponentType First, ComponentType... Rest>
+    Entity createEntity(First first, Rest... rest) {
+        const Entity entity = createEntity();
+        addComponent(entity, std::move(first));
+        (addComponent(entity, std::move(rest)), ...);
+        return entity;
+    }
+
+    // Adds a component, replacing one of the same type. Throws std::invalid_argument
+    // if the entity is not from this scene. The reference stays valid only until
+    // component with the same key is added or removed.
+    template <ComponentType T>
+    T& addComponent(Entity entity, T component = {}) {
+        if (!entityMap.is_valid(entity)) {
+            throw std::invalid_argument("component added to an unknown entity");
+        }
+        const ComponentKey key = componentKey(component);
+        // Marked before the call, so initialize() may itself add such a component.
+        if (initializedKeys.insert(key).second) component.initialize(*this);
+        return componentStorage.insert(key, entity, std::move(component));
+    }
+
+    template <typename F>
+    void addSystem(SystemPhase phase, int priority, F fn) {
+        scheduler.add(phase, priority, makeSystem(std::move(fn)));
+    }
+
+    ComponentStorage& components();
+    ResourceStorage&  resources();
+
+    void runPhase(SystemPhase phase);
+
+   private:
+    // Wraps `fn` so that its parameters are injected when it runs.
+    template <typename F>
+    static System makeSystem(F fn) {
+        using Params = typename FunctionTraits<F>::Params;
+        return makeSystem(std::move(fn), static_cast<Params*>(nullptr));
+    }
+
+    template <typename F, typename... Params>
+    static System makeSystem(F fn, std::tuple<Params...>*) {
+        static_assert((Injectable<Params> && ...), "every system parameter needs a SystemParam<T>");
+        return [fn = std::move(fn)]([[maybe_unused]] Scene& scene) mutable {
+            fn(ViewParam<Params>::fetch(scene)...);
+        };
+    }
+
+    SlotMap<Entity, void> entityMap;
+    ComponentStorage      componentStorage;
+    ResourceStorage       resourceStorage;
+    SystemScheduler       scheduler;
+
+    std::unordered_set<ComponentKey, ComponentKeyHash> initializedKeys;
+};
+
+}  // namespace ecs
+
+#endif  // SCENE_H

@@ -13,6 +13,7 @@ add_subdirectory(config)
 add_subdirectory(renderer)
 add_subdirectory(lslreader)
 add_subdirectory(datawriter)
+add_subdirectory(ecs)
 
 add_library(runtime_core_archive STATIC
     Runtime.cpp
@@ -27,6 +28,7 @@ target_link_libraries(runtime_core_archive PUBLIC
     renderer
     lslreader
     datawriter
+    ecs
 )
 
 # Components register themselves from static initializers (REGISTER_COMPONENT) in object files
