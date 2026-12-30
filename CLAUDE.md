@@ -10,16 +10,17 @@ You are in the **runtime** repo. Read the system overview below first.
 - CI runs `ci/checks.sh` in the `ci/Dockerfile` image (Ubuntu 24.04, published to ghcr.io under
   the file's git hash); `ci/run-locally.sh` runs the same checks in it. A new system dependency
   goes into the Dockerfile too, or CI can't find it (README §9).
-- Layout: `include/` headers, `src/` impl, `src/parser/Parser.cpp` turns a `.neuroz`/`.pb` file
-  into a `Scene`, `scene/components/` component classes, `tests/{unit,component,cli}_tests/`.
+- Layout: `include/` headers, `src/` impl, `tests/{unit,component,cli}_tests/`.
+  `ecs/` is the ECS framework only; `experiment/{components,resources,assets,systems}/` is what
+  experiments are made of, one file per type; `src/parser/Parser.cpp` turns a `.neuroz`/`.pb`
+  file into an `ecs::Scene` (README §3 "ECS and the experiment").
 - Logging: `LOG_*(logging::logger(logging::Subsystem::…), "…{}", …)` from
   `<logging/Logging.hpp>` (Quill, README §3 "Logging"); never `std::cout` / `std::cerr`.
   Nothing per frame or per sample. Level: `NEURONIDE_LOG_LEVEL`.
-- New component: subclass `Component`, add a static creator, and
-  `REGISTER_COMPONENT(NeuronIDE::Component::k<Name>, Creator)` in its `.cpp`, then add it to
-  `tests/registration_tests` (static self-registration is silently dropped unless executables
-  link the `runtime_core` target). The proto oneof entry must exist first — which means a
-  backend change too.
+- New component: derive from `ecs::Component`, name what it needs in `Requires`, register its
+  systems in `static initialize(ecs::Scene&)`, and add its case to `Parser::buildComponent`.
+  Add it with `scene.addComponent<T>(entity, {...})`; no `addX` helper functions. The proto
+  oneof entry must exist first — which means a backend change too.
 - Test scenes: write `.pbtxt`, then
   `protoc --encode=NeuronIDE.Scene protoFiles/neuronide.proto < x.pbtxt > x.pb`.
 - Read README §3 (architecture: Renderer / LSLReader / DataWriter threads) and §5 (what goes in
@@ -76,7 +77,7 @@ frontend ──JSON /api/v0/*──▶ backend ──.neuroz (+ form.json)──
   `app/domain/neuronide.proto`, runtime `protoFiles/neuronide.proto`, and the launcher.
 - Changing the proto = cross-team change. Add fields with new numbers; never renumber or reuse
   field numbers. Update: backend proto + regenerate `neuronide_pb2.py` + `app/domain/` dataclasses,
-  runtime proto + component class + `REGISTER_COMPONENT`, launcher copy, frontend editor.
+  runtime proto + component + `Parser::buildComponent` case, launcher copy, frontend editor.
 
 ### Launcher (lab PC, before the runtime)
 
@@ -109,9 +110,9 @@ launcher#1.
 - Experiment flow graph is not in the proto, so it isn't saved, exported or run (epic frontend#59).
 - Scene object color and LSL marker are not persisted (frontend#56, backend#24).
 - Media files (images, audio, scripts) can't be uploaded, so the runtime can't find them (backend#25).
-- Scripts: the editor creates JavaScript templates kept only in localStorage, while the runtime
-  runs Python files defining one `neuronide.Script` subclass (runtime#44). Which Python the lab
-  PCs embed is not decided (pybind11 needs 3.9 or newer).
+- Scripts: the editor creates JavaScript templates kept only in localStorage, and the runtime
+  rejects any experiment with a script component until its Python script system is redesigned
+  (runtime#44). Which Python the lab PCs embed is not decided (pybind11 needs 3.9 or newer).
 - Auth is a placeholder (frontend#57, backend#14).
 - Subject form has no format yet (frontend#64).
 - Runtime main loop and CLI `NeuronIDE [config.json] <experiment.neuroz>` are still in review

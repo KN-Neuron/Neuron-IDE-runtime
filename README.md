@@ -43,7 +43,7 @@ EEG samples and the stimulus markers must share a **common clock domain** so tha
 | Inter-thread queues      | [moodycamel ConcurrentQueue](https://github.com/cameron314/concurrentqueue) (lock-free) |
 | Logging                  | [Quill](https://github.com/odygrd/quill) (asynchronous), to stderr — see §3 |
 | Recording formats        | CSV, FIFF (own writer), EDF+ / BDF+ via [EDFlib](https://gitlab.com/Teuniz/EDFlib) — see §5 "Output formats" |
-| Python scripting         | Embedded Python 3 (3.9 or newer; the lab PCs' version is not decided) via [pybind11](https://github.com/pybind/pybind11) (`ScriptComponent`) |
+| Python scripting         | Embedded Python 3 (3.9 or newer; the lab PCs' version is not decided) via [pybind11](https://github.com/pybind/pybind11) (`PythonInterpreter`; no component runs scripts yet) |
 | Testing                  | GoogleTest + CTest                                                     |
 | Tooling                  | clang-format, clang-tidy, gcovr (coverage)                             |
 
@@ -55,8 +55,8 @@ development files) are expected to be installed on the system.
 
 The runtime starts by parsing the experiment file into a **Scene**, then runs the
 experiment across cooperating threads coordinated by a top-level `Runtime` object.
-The design follows a **game-engine-like component model**: a `Scene` owns
-`SceneObject`s, and each `SceneObject` owns `Component`s that implement behavior.
+The design is an **ECS** (entity component system): a scene holds entities, the
+components attached to them (data), resources (one per type) and systems (the behavior).
 
 ### Data flow
 
@@ -82,11 +82,11 @@ flowchart LR
     DataWriter --> Out[Output file<br/>CSV / FIFF / EDF+ / BDF+]
 ```
 
-- **Parser** reads the protobuf experiment file and produces a `Scene`
-  (objects + components). Stateless entry point: `Parser::parse(path)`.
-- **Renderer** owns the SDL window, runs the update→render loop, and uses **vsync**
-  so it can timestamp markers at the *actual* moment of screen refresh. Components
-  emit marker names during `update`; the Renderer stamps them with
+- **Parser** reads the protobuf experiment file and produces an `ecs::Scene`
+  (one entity per scene object). Stateless entry point: `Parser::parse(path)`.
+- **Renderer** owns the SDL window, runs the frame loop, and uses **vsync**
+  so it can timestamp markers at the *actual* moment of screen refresh. Systems
+  add marker names to the `FrameMarkers` resource; the Renderer stamps them with
   `lsl::local_clock()` right after `SDL_RenderPresent` and pushes `Marker`s onto
   `markerQueue`.
 - **LSLReader** resolves and subscribes to the EEG LSL stream and continuously
@@ -100,78 +100,86 @@ The two queues (`eegQueue`, `markerQueue`) are the only shared state between
 threads and are **lock-free** (`moodycamel::ConcurrentQueue`). Producers
 (Renderer, LSLReader) never block on consumers (DataWriter).
 
-### Component model
+### ECS and the experiment
+
+Two layers, kept apart:
+
+- `ecs/` is the framework, with nothing about experiments in it.
+- `experiment/` is what an experiment is made of: `components/`, `resources/`, `assets/`
+  and `systems/`.
+
+**The framework.**
+
+| Piece | What it is |
+| --- | --- |
+| `ecs::Scene` | Owns entities, components, resources and systems. `createEntity`, `addComponent`, `addSystem`, `runPhase`, `fetch`. |
+| Component | A type derived from `ecs::Component`. `using Requires = ecs::Requirements<...>;` adds the components it needs, default-constructed. `initialize(Scene&)` runs before the first one of its type is added, and is where it registers systems. A type with an `id` string field or `componentId()` is keyed by that string. |
+| Resource | One object per type (or per string id), in `scene.resources()`. |
+| System | A function run in a phase, by priority (lower first). Its parameters are injected: `Query<...>`, `Resource<T>`, `EventReader<T>`, `EventWriter<T>`, `Stream<T>&`, `AssetStore<T>&`, `Scene&`. |
+| `Stream<T>` | Calls its listeners as soon as a value is fired. |
+| Events | `EventWriter<T>` / `EventReader<T>`: read in the frame after they are sent. Not used by the experiment yet. |
+| `AssetStore<T>` | Loads each key once (`AssetLoader<T>`) and shares it as `ecs::Handle<T>`. |
+
+Adding a component can move others of the same type in memory, so do not keep a component
+pointer across an add. Keep the `Entity` and look it up.
+
+**A frame** is run by the `Renderer`:
+
+| Phase | What the experiment does in it |
+| --- | --- |
+| `PreUpdate` | Delivers events sent in the frame before. |
+| `Update` | `Blink` and `Lifetime` advance by `Time::deltaSeconds`. |
+| `PostUpdate` | Fires `Shown` / `Hidden` for every change of `Appearance::visible`. |
+| `Render` | `Sprite` (priority 0) and `Text` (priority 100) draw. |
+
+Then the frame is presented and the collected markers are stamped.
+
+**Components of an experiment.** `setUpScene()` inserts the resources and global systems,
+and `createObject()` gives every object a `Name`, a `Transform` and an `Appearance`.
 
 ```mermaid
 classDiagram
-    class Scene {
-        -string experimentName
-        -vector~shared_ptr~SceneObject~~ objects
-        +update(Context&) void
-        +render(SDL_Renderer*) void
+    class Appearance {
+        bool visible
+        bool lit
+        double opacity
     }
-    class SceneObject {
-        +string name
-        +bool isActive
-        +Transform transform
-        -vector~unique_ptr~Component~~ components
-        +update(Context&) void
-        +render(SDL_Renderer*) void
-    }
-    class Component {
-        <<abstract>>
-        #weak_ptr~SceneObject~ owner
-        +update(Context&)* void
-        +render(SDL_Renderer*)* void
-        +allowsDrawing() bool
-    }
-    class BlinkComponent
-    class SpriteRenderer
-    class TextRenderer
-    class ScriptComponent
+    class Transform
+    class Sprite
+    class Text
+    class Blink
+    class Lifetime
+    class MarkerEmitter
 
-    Scene *-- SceneObject
-    SceneObject *-- Component
-    Component <|-- BlinkComponent
-    Component <|-- SpriteRenderer
-    Component <|-- TextRenderer
-    Component <|-- ScriptComponent
+    Sprite ..> Transform : requires
+    Sprite ..> Appearance : requires
+    Text ..> Transform : requires
+    Text ..> Appearance : requires
+    Blink ..> Appearance : requires
+    Lifetime ..> Appearance : requires
 ```
 
-Components are built from protobuf messages by a **`ComponentRegistry`** (a
-singleton mapping a proto component type id → factory function). New component
-types self-register via the `REGISTER_COMPONENT(typeId, creatorFunc)` macro, so
-the parser does not need to know about concrete component classes. Each creator
-also receives a `ComponentBuildContext`, which resolves asset paths: a relative
-path in the `.neuroz` is taken relative to the folder holding the `.neuroz`, and an
-absolute one is used as-is.
+- `visible` says whether the object is shown; changing it emits `activate` / `deactivate`
+  markers. `lit` is for flicker: `Blink` writes it and it emits nothing.
+- Objects are drawn in the order their components were added, which is file order. All
+  texts are drawn above all sprites.
 
-Self-registration runs from static initializers that nothing else references, so a
-plain static link silently drops them. Executables therefore link the `runtime_core`
-target, which pulls in the whole archive. `tests/registration_tests` guards this, and
-every new component type gets a line there.
+**Loading.** `Parser::buildComponent` turns each proto component into an ECS component and
+validates its values. A new component type needs a case there. A relative asset path in the
+`.neuroz` is taken relative to the folder holding the `.neuroz`, and an absolute one is used
+as-is. Marker bindings are connected once every object exists (`connectMarkers`).
 
-After construction, a component goes through two hooks, both before the first frame:
-
-1. `onSceneReady(Scene&)`, called by `Parser` once every object exists, to resolve
-   and subscribe to events.
-2. `onRenderTargetReady(const std::shared_ptr<SDL_Renderer>&)`, called by the
-   `Renderer` constructor once the render target exists, to create GPU resources such
-   as textures, and again after `SDL_RENDER_DEVICE_RESET`, which loses every texture.
-   Doing it there, not lazily on the first `render()`, keeps uploads from delaying the
-   first stimulus frame and its marker. SDL frees a renderer's textures along with it,
-   so a component holding textures keeps the target alive.
-
-Images are decoded during parsing into the scene's `ImageLibrary`, once per file however
-many sprites show it, and the library uploads them just before the components' hook
-runs. The decoded pixels are kept, so a reset can rebuild the textures. Text is rendered
-to pixels during parsing too, and uploaded from the component's own hook.
+Images are decoded during parsing, once per file however many sprites show it, and text is
+rendered to pixels during parsing too. `uploadAssets()` creates their textures before the
+first frame, so uploads never delay the first stimulus frame and its marker, and again after
+`SDL_RENDER_DEVICE_RESET`, which loses every texture. The decoded pixels are kept for that.
+SDL frees a renderer's textures along with it, so a texture keeps its render target alive.
 
 Anything that can fail on bad input (a missing image, for instance) fails during
 parsing, before the window opens. The window is created hidden and shown only once the
 scene is on the GPU, so a failed upload (an image larger than the GPU's texture limit)
-doesn't flash it at the participant either. A sprite that fails to draw stops the run
-before its frame is presented and marked.
+doesn't flash it at the participant either. A sprite or text that fails to draw stops the
+run before its frame is presented and marked.
 
 ### Core data structures
 
@@ -184,11 +192,6 @@ struct EEGData {                 // one EEG sample
 struct Marker {                  // one experiment event
     std::string eventName;
     double      timestamp;       // local_clock() at vsync
-};
-
-struct Context {                 // passed to Component::update each frame
-    double                    timestamp;   // per-frame delta time
-    std::vector<std::string>* markers;     // sink: components append marker names here
 };
 ```
 
@@ -214,8 +217,8 @@ writes it, so the render and acquisition threads never wait on I/O to log.
   to SDL, which turns them into `SDL_QUIT`, so a stopped run still closes its recording.
 - Nothing is logged per frame or per sample. Either log an error or throw it, not
   both — except on a worker thread, where the log records *when* it failed.
-- Python scripts log too: each line they `print()` is an `INFO` line under `[script]`,
-  and each line they write to `sys.stderr` a `WARNING`. When Python starts, the runtime
+- Embedded Python logs too: each line it `print()`s is an `INFO` line under `[script]`,
+  and each line it writes to `sys.stderr` a `WARNING`. When Python starts, the runtime
   seeds its `random` module afresh and logs the seed, so a run's draws can be repeated.
 
 ## 4. Clock synchronization (critical)
@@ -489,80 +492,66 @@ correct when `SDL_RenderPresent` waits for the refresh.
 
 | Area / class                | Status        | Notes                                                        |
 | --------------------------- | ------------- | ------------------------------------------------------------ |
-| `Parser`                    | Implemented   | protobuf → `Scene`                                           |
-| `Scene` / `SceneObject`     | Implemented   | component containers                                          |
-| `Component` (base)          | Implemented   | abstract `update` / `render`                                 |
-| `ComponentRegistry`         | Implemented   | proto-type → factory, macro-based self-registration          |
-| Scene components            | **Partial**   | 5 of the 9 MVP components have a C++ class, see [Components](#components) |
-| `Renderer`                  | Implemented   | SDL + vsync, marker timestamping                             |
+| `Parser`                    | Implemented   | protobuf → `ecs::Scene`                                      |
+| ECS (`ecs/`)                | Implemented   | entities, components, resources, systems, events, streams, assets (see §3) |
+| Experiment components       | **Partial**   | see [Components](#components)                                |
+| `Renderer`                  | Implemented   | SDL + vsync, runs the phases, marker timestamping            |
 | `LSLReader`                 | Implemented   | LSL inlet → `eegQueue`, clock-synced (see §4); driven by `DeviceConfig`, enabled channels only, re-resolves lost streams, reports `AcquisitionState` |
 | `ConfigParser`              | Implemented   | `config.json` → `DeviceConfig` (1:1 mapping, major-version checked, see §5), nlohmann/json |
 | Config `validate()`         | Implemented   | semantic rules on the config types themselves, independent of JSON (see §5) |
 | `DataWriter`                | Implemented   | strategy-based; `CSVFormatStrategy`, `FIFFFormatStrategy`, `EDFFormatStrategy` (see §5 "Output formats") |
 | `DataFormatStrategyFactory` | Implemented   | `output.format` → format strategy; unknown formats rejected  |
 | Logging                     | Implemented   | Quill, one logger per subsystem, stderr (see §3) |
-| `PythonInterpreter`         | Implemented   | embedded Python for `ScriptComponent`, owned by `Runtime` and declared before the scene; seeds `random` and logs the seed; `print()` and `sys.stderr` go to the log (see §3) |
+| `PythonInterpreter`         | Implemented   | embedded Python, owned by `Runtime` and declared before the scene; seeds `random` and logs the seed; `print()` and `sys.stderr` go to the log (see §3). Nothing runs scripts until the script system is redesigned |
 | `Runtime` orchestration     | Implemented   | owns SDL session, parses both config files, gates the experiment on live EEG, records to a fresh file, drives the render loop, stops workers (see §6) |
-
-The class diagram in older docs is partly aspirational; the table above reflects
-the actual code.
 
 ### Components
 
 The MVP set of components an experiment is built from, and where each one stands.
-Status as of **2026-10-10**, checked against `main`, open PRs and `neuronide.proto`.
-Update the row in the same PR that changes it.
+Updated **2026-12-30** for the move to ECS. Update the row in the same PR that changes it.
 
-| Component | What it does | Proto (`neuronide.proto`) | C++ (`scene/components/`) | Status | Tracking |
+| Component | What it does | Proto (`neuronide.proto`) | C++ (`experiment/components/`) | Status | Tracking |
 | --- | --- | --- | --- | --- | --- |
-| Transform | Position, size, rotation. Exactly one per object. x/y is the top-left corner in window pixels, rotation is degrees clockwise about the centre. | `SceneObject.transform`, a field rather than a `Component` | `SceneObject::Transform` | **Partial**: parsed onto the object and drawn by SpriteRenderer and TextRenderer, but not required (an object without one sits at all zeros; a sprite with an image or any text object on it is rejected at parse time, as is a non-finite value) | — |
-| SpriteRenderer | Draws an image: visual stimuli, photos, icons. | `SpriteRenderer` (`renderer = 1`), `img_path`. The runtime does not read `texture_path` | `SpriteRenderer`, registered | **Implemented**: any SDL2_image format (PNG, JPEG, …), stretched over the Transform and rotated. Decoded at parse time, so a missing or unreadable file stops the run before the window opens; uploaded to the GPU before the first frame. Objects showing the same file share one decoded image. An empty `img_path` draws nothing | [#17][rt-17], [backend#25][be-25] |
-| TextRenderer | Draws text in a chosen font and size: instructions, letters, numbers. | `TextRenderer` (`text = 2`), `text`, `font_path`, `font_size` | `TextRenderer`, registered | **Implemented**: white, because the message has no text color. `font_size` is the em size in pixels (1 to 4096) and the text is never stretched: it is centred in the Transform and rotates about its centre, with smooth edges. It wraps between words at the Transform's width and splits a word only when the word alone is wider than the box. Spaces at the ends of lines are dropped, so each line is centred by what is visible. A character wider than the box, or text taller than it, runs past it, with a warning. Control characters other than line breaks are drawn as spaces. An empty `font_path` uses the built-in DejaVu Sans; a named font that is missing or unreadable stops the run before the window opens. Empty text draws nothing. `setText()` changes the text during a run, at the cost of one render and upload; if it fails, the old text stays on screen | [#18][rt-18], [backend#25][be-25] |
-| BlinkComponent | Flickers the object at a set frequency in Hz. The basis for SSVEP. | `BlinkComponent` (`blinker = 3`) | `BlinkComponent`, registered and built by the parser | **Partial**: `update()` sums the frame deltas into a phase and the component is lit while `sin(2π·f·t) >= 0` (starts lit). The owner is drawn only while every component allows it (`Component::allowsDrawing()`), so the blinker never writes to the owner. `setFrequency()` restarts the cycle. A frequency that is 0, negative or not finite means no blinking (the component stays lit), and the parser warns about it. Not frame-locked yet (see open questions). PR [#34][rt-34] | [#16][rt-16] |
-| MarkerEmitter | Emits an LSL marker on a scene event, ideally when an object appears or disappears. | `MarkerEmitterComponent` (`marker_emitter = 5`). Missing from the backend's copy | `MarkerEmitterComponent`, registered | **Implemented**: binds to an object's `activate` and `deactivate` events, which fire in the first frame the object is active (`SceneObject::isActive`) and in the first frame it is inactive again, so the marker is stamped with the flip that shows or hides it. An object active from the start fires `activate` in the first frame. A blinker's flicker fires neither. Among components only Lifetime exposes an event so far (`expire`), so a binding to any other event fails at parse time | [#42][rt-42], [backend#23][be-23] |
-| Lifetime | Keeps the object visible for N ms, then hides it. | `LifetimeComponent` (`lifetime = 6`), `duration_ms`. Missing from the backend's, launcher's and frontend's copies | `LifetimeComponent`, registered | **Partial**: hides its object `duration_ms` after the object is activated. `duration_ms` is 1 ms to 24 h; 0, or more than 24 h, stops the run at parse time. The countdown sums the frame deltas, starts in the first frame for an object active from the start, and starts over with the full duration after the object was hidden: by Lifetime, or by something else such as a script, in which case the object tells its components when it is deactivated (`Component::onOwnerDeactivated()`) and the countdown is dropped. Lifetime never shows the object, and a blinker on it does not pause the countdown. Exposes `expire` through `getEvent("expire")`: it fires in the frame Lifetime hides the object, next to the object's own `deactivate`, and never when something else hides it early. Not yet: a test for an object re-activated in the frame it expires, and frame-locked timing (see open questions). The editor cannot produce it until the proto change reaches the other repos | [#46][rt-46] |
-| ResponseListener | While its object is active, records which key was pressed and the reaction time. | — | — | **Not started** | — |
-| ScriptComponent | Custom logic in Python, outside the standard components. | `ScriptComponent` (`script = 4`), `script_path` | `ScriptComponent`, registered | **Partial**: one script per object. The file defines exactly one `neuronide.Script` subclass, with optional hooks `on_start()` (once, while the scene is parsed: before the EEG wait and the recording) and `on_update(dt)` (every frame while its object is active). A script finds objects (`self.scene.find`), shows and hides them (`obj.active`), changes their text (`obj.text`) and emits markers stamped with the flip of the current frame (`self.emit_marker`); markers from `on_start` go with the first frame. Its parameters (trial counts, timings) live in the script, not in the proto. A script that does not load, or raises in `on_start`, stops the run before the window opens; an exception in `on_update` stops the experiment. Not yet: key input ([#43][rt-43]), subscribing to events ([#42][rt-42]), ending the experiment, its own exit code ([#37][rt-37]) | [#44][rt-44], [backend#25][be-25] |
+| Transform | Position, size, rotation. One per object. x/y is the top-left corner in window pixels, rotation is degrees clockwise about the centre. | `SceneObject.transform`, a field rather than a `Component` | `Transform` | **Partial**: every object has one (all zeros when the file has none). A sprite with an image, or any text, needs a positive size and finite values, or the parse fails | — |
+| Appearance | Whether and how an object is shown. | `SceneObject.is_visible` | `Appearance` | **Partial**: `visible`, `opacity` (0 to 1) and `lit` (flicker). Only `visible` comes from the file | — |
+| Sprite | Draws an image: visual stimuli, photos, icons. | `SpriteRenderer` (`renderer = 1`), `img_path`. The runtime does not read `texture_path` | `Sprite` | **Implemented**: any SDL2_image format (PNG, JPEG, …), stretched over the Transform and rotated. Decoded at parse time, so a missing or unreadable file stops the run before the window opens. Objects showing the same file share one decoded image. An empty `img_path` draws nothing | [#17][rt-17], [backend#25][be-25] |
+| Text | Draws text in a chosen font and size: instructions, letters, numbers. | `TextRenderer` (`text = 2`), `text`, `font_path`, `font_size` | `Text` | **Implemented**: white, because the message has no text color. `font_size` is the em size in pixels (1 to 4096) and the text is never stretched: it is centred in the Transform and rotates about its centre, with smooth edges. It wraps between words at the Transform's width and splits a word only when the word alone is wider than the box. Spaces at the ends of lines are dropped, so each line is centred by what is visible. A character wider than the box, or text taller than it, runs past it, with a warning. Control characters other than line breaks are drawn as spaces. An empty `font_path` uses the built-in DejaVu Sans; a named font that is missing or unreadable stops the run before the window opens. Empty text draws nothing. `setText()` changes the text during a run, at the cost of one render and upload; if it fails, the old text stays | [#18][rt-18], [backend#25][be-25] |
+| Blink | Flickers the object at a set frequency in Hz. The basis for SSVEP. | `BlinkComponent` (`blinker = 3`) | `Blink` | **Partial**: sums the frame deltas into a phase and the object is lit while `sin(2π·f·t) >= 0` (starts lit). Writes only `Appearance::lit`. Restarts lit when the object is shown again. A frequency that is 0, negative or not finite means no blinking, and the parser warns about it. Not frame-locked yet (see open questions) | [#16][rt-16] |
+| MarkerEmitter | Emits an LSL marker on a scene event, ideally when an object appears or disappears. | `MarkerEmitterComponent` (`marker_emitter = 5`). Missing from the backend's copy | `MarkerEmitter` | **Implemented**: binds to an object's `activate`, `deactivate` and `expire` events (the `Shown`, `Hidden` and `Expired` streams). `activate` and `deactivate` fire in the first frame the object is visible and in the first frame it is hidden again, so the marker is stamped with the flip that shows or hides it. An object visible from the start fires `activate` in the first frame. Flicker fires neither. A binding to an unknown object or event, or to `expire` on an object without Lifetime, fails at parse time | [#42][rt-42], [backend#23][be-23] |
+| Lifetime | Keeps the object visible for N ms, then hides it. | `LifetimeComponent` (`lifetime = 6`), `duration_ms`. Missing from the backend's, launcher's and frontend's copies | `Lifetime` | **Partial**: hides its object `duration_ms` after it is shown, firing `expire` before `deactivate`. `duration_ms` is 1 ms to 24 h; anything else stops the run at parse time. The countdown sums the frame deltas and restarts whenever the object is hidden. It never shows the object, and a blinker on it does not pause it. Not yet: frame-locked timing (see open questions). The editor cannot produce it until the proto change reaches the other repos | [#46][rt-46] |
+| ResponseListener | While its object is visible, records which key was pressed and the reaction time. | — | — | **Not started** | — |
+| Script | Custom logic in Python, outside the standard components. | `ScriptComponent` (`script = 4`), `script_path` | — | **Not supported**: removed in the move to ECS. The parser rejects an experiment that has one, so it never runs without its logic. To be redesigned so scripts can define their own components and systems | [#44][rt-44], [backend#25][be-25] |
 | AudioSource | Plays a sound. Possibly post-MVP. | — | — | **Not started** | — |
 
-- **Implemented**: registered class, behaviour complete, covered by tests.
-- **In review**: the implementation is in an open PR.
+- **Implemented**: behaviour complete, covered by tests.
 - **Partial**: exists, with the gaps listed in its row.
-- **Planned**: the proto message exists, the C++ class does not. The parser **drops such
-  components silently** (`ComponentRegistry::build` returns `nullptr` and `Parser` skips
-  it), so a scene that uses one loads without error and the component does nothing.
+- **Not supported**: the proto message exists, and the parser rejects it.
 - **Not started**: neither a proto message nor a class. Adding the message comes first and
   is a cross-team change (backend proto and dataclasses, launcher copy, frontend editor; see
   `CLAUDE.md`).
 
 #### Open questions before the remaining components
 
-- **Event sources.** `MarkerEmitter` binds to an object's `activate` and `deactivate`
-  events and to events that a component exposes through `getEvent()`. Only Lifetime exposes
-  one so far (`expire`). The obvious next source is a ResponseListener response.
-- **Who owns visibility.** Settled in PR [#34][rt-34]: `SceneObject::isActive` means "the
-  object is shown in this trial". The experiment file, scripts and Lifetime write it, and
-  an inactive object is neither updated nor drawn. The `activate` and `deactivate` events
-  follow that flag. The flicker phase stays inside `BlinkComponent` and only vetoes
-  drawing through `Component::allowsDrawing()`, so a 15 Hz blinker emits no events and
-  cannot override a script that hides the object. Lifetime writes `isActive`, and only
-  ever hides the object.
+- **Event sources.** `MarkerEmitter` binds to `activate`, `deactivate` and `expire`. The
+  obvious next source is a ResponseListener response.
 - **Frame-locked timing.** The screen only changes at vsync, and markers are stamped there.
   Flicker phase and Lifetime durations should come from the frame being presented (frame
-  count × refresh period), not from summing `Context::timestamp`. That value is a loop
+  count × refresh period), not from summing `Time::deltaSeconds`. That value is a loop
   delta measured at the top of the loop, so it jitters, and a frame near an on/off edge
   can land on either side. Frequencies above half the refresh rate can't be shown at all
   and should be rejected. Dropped frames should be detected and logged.
 - **Input and reaction time.** The render loop polls SDL events itself and handles only
-  `SDL_QUIT`, and `Context` carries no input. ResponseListener needs key events passed
-  in, stamped with when the key was pressed, not with the vsync time the Renderer gives
-  markers. With one poll per frame, reaction-time resolution is one frame (~16.7 ms at
-  60 Hz). One option is to record the response as a marker (e.g. `response:<key>`) with its
-  own timestamp and compute reaction time offline against the onset marker.
-- **Media files.** Sprite, Text (fonts), Script and Audio all reference files by path. The
+  `SDL_QUIT` and render device resets, and no resource carries input. ResponseListener needs
+  key events passed in, stamped with when the key was pressed, not with the vsync time the
+  Renderer gives markers. With one poll per frame, reaction-time resolution is one frame
+  (~16.7 ms at 60 Hz). One option is to record the response as a marker (e.g. `response:<key>`)
+  with its own timestamp and compute reaction time offline against the onset marker.
+- **Draw order.** Texts are always above sprites. Letting experiments choose would take a
+  layer value and one shared draw system.
+- **Media files.** Sprite, Text (fonts), scripts and audio all reference files by path. The
   runtime resolves relative paths against the `.neuroz` folder (see
-  [Component model](#component-model)), but assets can't be uploaded or exported yet
-  ([backend#25][be-25]). Until they can, the launcher has to place them next to the
+  [ECS and the experiment](#ecs-and-the-experiment)), but assets can't be uploaded or exported
+  yet ([backend#25][be-25]). Until they can, the launcher has to place them next to the
   `.neuroz` by hand.
 - **Transform units.** `Transform` is in window pixels, so a stimulus's physical size depends
   on the lab monitor, which comes from `config.json`. Decide whether to stay with pixels or
@@ -571,10 +560,7 @@ Update the row in the same PR that changes it.
 [rt-16]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/16
 [rt-17]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/17
 [rt-18]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/18
-[rt-34]: https://github.com/KN-Neuron/Neuron-IDE-runtime/pull/34
-[rt-37]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/37
 [rt-42]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/42
-[rt-43]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/43
 [rt-44]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/44
 [rt-46]: https://github.com/KN-Neuron/Neuron-IDE-runtime/issues/46
 [be-23]: https://github.com/KN-Neuron/Neuron-IDE-backend/issues/23
@@ -593,26 +579,27 @@ Neuron-IDE-runtime/       # the C++ runtime (git repo)
   │   ├── neuronide.proto   # experiment file schema
   │   └── tests/            # .pbtxt fixtures + compiled .pb
   ├── include/              # public headers, mirrored by src/
-  │   ├── data_structures/  # EEGData, Marker, Context
+  │   ├── data_structures/  # EEGData, Marker
   │   ├── config/           # ConfigParser + DeviceConfig / LSLConfig / ChannelConfig / ConfigVersion
   │   ├── parser/           # Parser
-  │   ├── scene/            # Scene, SceneObject, components/
+  │   ├── ecs/              # the ECS framework
+  │   ├── experiment/       # components/, resources/, assets/, systems/
+  │   ├── scene/            # Bitmap, Font, Image, the default font
   │   ├── renderer/         # Renderer
   │   ├── lslreader/        # LSLReader
   │   ├── datawriter/       # DataWriter, IDataFormatStrategy, CSV/FIFF/EDF format strategies
   │   ├── logging/          # subsystem loggers + logging Session (Quill)
-  │   ├── scripting/        # PythonInterpreter (embedded Python for ScriptComponent)
+  │   ├── scripting/        # PythonInterpreter (embedded Python)
   │   └── Runtime.hpp
-  ├── src/                  # one CMake subdirectory (static lib) per module
+  ├── src/                  # one CMake subdirectory (library) per module
   └── tests/
       ├── unit_tests/       # CTest label: "unit"
       ├── component_tests/  # CTest label: "component"
-      ├── registration_tests/ # separate binary: every component is linked in (label "component")
       ├── cli_tests/        # CTest label: "cli" — runs the NeuronIDE binary
       └── utils/            # shared helpers, test main()
 ```
 
-Each `src/<module>/` builds a static library; `runtime_core` links them together
+Each `src/<module>/` builds a library; `runtime_core` links them together
 and the `NeuronIDE` executable links `runtime_core`.
 
 ## 9. Build, test, and tooling
